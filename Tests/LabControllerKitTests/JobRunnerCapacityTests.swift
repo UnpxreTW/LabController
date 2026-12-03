@@ -89,12 +89,17 @@ private final class JobRunnerCapacityTests {
 		)
 		// 這道閘不開＝那一輪等待永遠等不完，於是只剩「喊停」這一邊交得出結果。
 		let waiting: TestGate = .init()
+		// 寬限在等容量的那一輪裡用完：開環境那一段也在看寬限，一開始就用完的話，它可能在開環境時就收場。
+		let stopped: TestGate = .init()
 		let lines: Mutex<[String]> = .init([])
 		let levels: Mutex<[Logger.Level]> = .init([])
 		let runner: JobRunner = .init(
 			backend: backend,
-			abortAfterStop: {},
-			waitBeforeRetry: { _ in await waiting.wait() },
+			abortAfterStop: { await stopped.wait() },
+			waitBeforeRetry: { _ in
+				stopped.open()
+				await waiting.wait()
+			},
 			logger: CapturingLogHandler.logger { level, line in
 				lines.withLock { $0.append(line) }
 				levels.withLock { $0.append(level) }
