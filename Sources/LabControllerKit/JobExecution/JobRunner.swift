@@ -15,7 +15,7 @@ import Logging
 /// 中間隔著 ``JobWorkspace`` 鋪出來的檔案樹。**這一層不碰站台**：trace 與終態怎麼回寫是
 /// ``JobRequestClient`` 那一側的事，兩者分開才能各自對著假的另一半測。
 ///
-/// **時間上限兩處在看**：步驟與步驟之間各看一次，決定還要不要開始下一個；另有一條與執行並行
+/// **環境開起來之後，時間上限兩處在看**：步驟與步驟之間各看一次，決定還要不要開始下一個；另有一條與執行並行
 /// 的看門線，在預算用完的那一刻焚毀整個環境。兩條都要——協議沒有取消，送進環境的那道命令不吃
 /// Task 取消，所以「不再開始新的步驟」擋不住一個已經跑飛的命令，而只靠看門線則要等到預算真的
 /// 用完，明明可以早一點收的 job 會多佔一段格子。
@@ -94,7 +94,14 @@ public struct JobRunner: Sendable {
 		let startedAt: Date = now()
 		let deadline: Date = startedAt.addingTimeInterval(.init(plan.timeoutSeconds))
 		trace.mark("workspace", at: startedAt)
-		return await runInGuest(plan, in: workspace, as: specification, before: deadline, recording: trace)
+		return await runInGuest(
+			plan,
+			in: workspace,
+			as: specification,
+			before: deadline,
+			from: startedAt,
+			recording: trace
+		)
 	}
 
 	/// 逐欄建立。
@@ -106,7 +113,8 @@ public struct JobRunner: Sendable {
 	///   - abortWhenCanceled: 站台取消這件 job 時才回來的等待；不給即不聽取消。會被呼叫不只一次，
 	///     每一次都要在取消之後回來（見 ``JobKeepalive``）。
 	///   - waitBeforeRetry: 後端說沒有餘裕時，再問一次之前的那段等待；不給即真的等那麼久。
-	///   - waitUntilDeadline: 看門線在焚毀環境之前的那段等待；不給即真的等到預算用完。
+	///   - waitUntilDeadline: 看時間預算的那段等待（開環境那一段，以及看門線焚毀環境之前）；不給即真的等到
+	///     預算用完。
 	///   - logger: 紀錄出口；不給即取行程裝上的那一份。這一層只送出紀錄、不決定它們寫去哪裡。
 	///   - now: 取當下時刻的方式。
 	public init(
@@ -135,14 +143,32 @@ public struct JobRunner: Sendable {
 	/// 取當下時刻；測試靠它推時鐘，正式路徑取系統時間。
 	internal let now: @Sendable () -> Date
 
-	// MARK: Private
+	/// 收到停止訊號、寬限也用完時才回來的等待；nil ＝ 不設寬限，job 跑多久就等多久。
+	///
+	/// - Important: 三處在看：開環境那一段、job 執行中（看門線），以及等後端挪出餘裕的那一段——
+	///   其中任一段不看，收到停止訊號的行程都會一路等到那一段自己結束。job 自己的時間上限走的是
+	///   另一條（見 ``JobPlan/timeoutSeconds``）。
+	internal let abortAfterStop: (@Sendable () async -> Void)?
+
+	/// 站台取消這件 job 時才回來的等待；nil ＝ 不聽取消。
+	///
+	/// 與 ``abortAfterStop`` 分開：喊停有一段寬限、給 job 機會自己跑完，取消沒有——站台端已經
+	/// 不要這件 job 的結果，再跑下去只是佔著環境。與它一樣三處在看：開環境、job 執行中與等容量。
+	///
+	/// - Important: 不像 ``abortAfterStop`` 只起一份共用：開環境、等容量的每一輪與跑 job 那一段
+	///   各叫一次，所以它必須在取消之後**每一次**都立刻回來（一支已經按下的 ``StopSignal`` 的
+	///   ``StopSignal/untilStopped()`` 即是）。
+	internal let abortWhenCanceled: (@Sendable () async -> Void)?
+
+	/// 這一層的紀錄出口；寫的內容與界線見型別說明。
+	internal let logger: Logger
 
 	/// 裝一份「工作已經跑完」的結果的盒子。
 	///
 	/// 存在理由與 ``TraceRecorder`` 同：``ExecutionBackend/withGuest(_:do:)`` 在工作正常結束、
 	/// 焚毀卻失敗時拋的是焚毀那個錯，於是閉包的回傳值到不了外面。沒有這個盒子，一件跑完的 job
 	/// 會被收拾階段的錯蓋成系統層失敗。
-	private final class FinishedRun {
+	internal final class FinishedRun {
 
 		/// 工作跑完的結果；工作自己拋出時為 nil。
 		var report: JobRunReport?
@@ -150,7 +176,7 @@ public struct JobRunner: Sendable {
 		/// 這次有沒有等過容量；等過才在環境開起來時補一行「等到了」。
 		var hasWaitedForCapacity: Bool = false
 
-		/// 喊停之後那段寬限的等待；第一次要用時才起，等容量的每一輪與環境開起來之後都共用同一份。
+		/// 喊停之後那段寬限的等待；第一次要用時才起，開環境、等容量的每一輪與環境開起來之後都共用同一份。
 		///
 		/// 各起一份會讓寬限從頭算起：正式路徑的那份等待是「等到喊停，再睡一段寬限」，而喊停多半
 		/// 發生在開始等之前或等的期間 ⇒ 再起一份就是再睡滿一段。等容量那幾輪若各起一份，寬限
@@ -159,6 +185,12 @@ public struct JobRunner: Sendable {
 		/// 加上「一整段寬限」。
 		var stopGrace: Task<Void, Never>?
 
+		/// 開環境那一段看時間預算的等待；第一次開環境時才起，之後每一次開環境都共用同一份。
+		///
+		/// 只起一份的理由同 ``stopGrace``：它等的是「從時間原點到上限」這一整段，每一次開環境各起
+		/// 一份就是每一次從頭算起。
+		internal var startDeadline: Task<Void, Never>?
+
 		/// 環境開起來、工作進去過沒有。
 		///
 		/// 容量那條重試線只在這之前有效：進去過就表示步驟可能已經跑了（甚至已經推了東西出去），
@@ -166,34 +198,19 @@ public struct JobRunner: Sendable {
 		var entered: Bool = false
 	}
 
-	/// 收到停止訊號、寬限也用完時才回來的等待；nil ＝ 不設寬限，job 跑多久就等多久。
-	///
-	/// - Important: 兩處在看：job 執行中（看門線），以及等後端挪出餘裕的那一段——後者若不看，
-	///   收到停止訊號的行程會一路等到這件 job 的預算用完。job 自己的時間上限走的是另一條
-	///   （見 ``JobPlan/timeoutSeconds``）。
-	private let abortAfterStop: (@Sendable () async -> Void)?
-
-	/// 站台取消這件 job 時才回來的等待；nil ＝ 不聽取消。
-	///
-	/// 與 ``abortAfterStop`` 分開：喊停有一段寬限、給 job 機會自己跑完，取消沒有——站台端已經
-	/// 不要這件 job 的結果，再跑下去只是佔著環境。與它一樣兩處在看：job 執行中與等容量的那一段。
-	///
-	/// - Important: 不像 ``abortAfterStop`` 只起一份共用：等容量的每一輪與跑 job 那一段各叫
-	///   一次，所以它必須在取消之後**每一次**都立刻回來（一支已經按下的 ``StopSignal`` 的
-	///   ``StopSignal/untilStopped()`` 即是）。
-	private let abortWhenCanceled: (@Sendable () async -> Void)?
+	// MARK: Private
 
 	/// 後端說沒有餘裕時，再問一次之前的那段等待；測試靠它把時間跳過去、不真的睡。
 	private let waitBeforeRetry: @Sendable (Duration) async -> Void
 
-	/// 看門線在焚毀環境之前的那段等待；測試靠它把預算用完的那一刻挪到想要的位置、不真的睡。
+	/// 看時間預算的那段等待；測試靠它把預算用完的那一刻挪到想要的位置、不真的睡。
+	///
+	/// 兩處在用：開環境那一段（從時間原點算，見 ``FinishedRun/startDeadline``），以及環境開起來之後
+	/// 焚毀環境之前的看門線（從環境開起來那一刻算）。
 	///
 	/// 與 ``waitBeforeRetry`` 分開：兩者等的是不同的東西（一段固定的間隔 vs 這件 job 剩下的
 	/// 預算），而測試多半只想把其中一邊挪走。
-	private let waitUntilDeadline: @Sendable (Duration) async -> Void
-
-	/// 這一層的紀錄出口；寫的內容與界線見型別說明。
-	private let logger: Logger
+	internal let waitUntilDeadline: @Sendable (Duration) async -> Void
 
 	/// 等容量的四種收法。
 	private enum CapacityWait {
@@ -215,67 +232,10 @@ public struct JobRunner: Sendable {
 	///
 	/// 寫成一個判斷式而不是在呼叫端直接比對：那裡拿到的是 `any Error`，比對要先轉型再解 case，
 	/// 兩層寫在條件句裡會讓「只重試這一種」這件事變得不好讀。
-	private static func isCapacityUnavailable(_ error: any Error) -> Bool {
+	internal static func isCapacityUnavailable(_ error: any Error) -> Bool {
 		guard let backendError: ExecutionBackendError = error as? ExecutionBackendError else { return false }
 		guard case .capacityUnavailable = backendError else { return false }
 		return true
-	}
-
-	/// 開一個環境把這件 job 跑完；後端說沒有餘裕時等一等再開一次。
-	///
-	/// 重試只在「環境還沒開起來」的那一段有效：進去過就表示步驟可能已經跑了（甚至已經推了東西
-	/// 出去），那之後整件重來會做第二次。
-	///
-	/// - Parameters:
-	///   - plan: 消化過的 payload。
-	///   - workspace: 已鋪好的檔案樹。
-	///   - specification: 環境規格。
-	///   - deadline: 這件 job 的時間上限。
-	///   - trace: 抄本。
-	/// - Returns: 這次的結果；開不起來也是一份結果、不拋。
-	private func runInGuest(
-		_ plan: JobPlan,
-		in workspace: JobWorkspace,
-		as specification: GuestSpecification,
-		before deadline: Date,
-		recording trace: TraceRecorder
-	) async -> JobRunReport {
-		// 跑完的結果先放在這裡，才不會被收拾階段的錯蓋掉：`withGuest` 在工作正常結束、焚毀卻失敗
-		// 時拋的是焚毀那個錯，而那時 job 其實已經跑完了。把一件已經做完（甚至已經推了東西出去）的
-		// job 回報成「環境錯、可重試」，站台端會整件重跑一次。
-		let finished: FinishedRun = .init()
-		// 離開這裡＝環境開起來了或已經放手，兩種情況都不再需要那份寬限的等待。
-		defer { finished.stopGrace?.cancel() }
-		while true {
-			do {
-				return try await backend.withGuest(specification) { guest in
-					// 進到這裡＝環境開起來了，容量那條重試線到此為止。
-					finished.entered = true
-					if finished.hasWaitedForCapacity { trace.write("已經等到容量，開始跑這件 job。") }
-					// 這一刻取一次、兩處用：時間表上「環境開起來」那一段的起點，同時也是看門線算
-					// 剩餘預算的基準。各取一次會讓兩者差一小段，而時鐘是注入的、多問一次就多走一步。
-					let enteredAt: Date = now()
-					trace.mark("guest", at: enteredAt)
-					let report: JobRunReport = try await runOrAbort(
-						plan,
-						in: workspace,
-						on: guest,
-						before: deadline,
-						from: enteredAt,
-						recording: trace,
-						progress: finished
-					)
-					finished.report = report
-					return report
-				}
-			} catch {
-				guard
-					!finished.entered,
-					Self.isCapacityUnavailable(error),
-					await waitBeforeAnotherGuest(plan, before: deadline, recording: trace, progress: finished)
-				else { return report(after: error, plan, recording: trace, progress: finished) }
-			}
-		}
 	}
 
 	/// 環境那一側拋了錯之後怎麼收。
@@ -289,7 +249,7 @@ public struct JobRunner: Sendable {
 	///   - trace: 抄本。
 	///   - finished: 跑到哪裡了。
 	/// - Returns: 這次的結果。
-	private func report(
+	internal func report(
 		after error: any Error,
 		_ plan: JobPlan,
 		recording trace: TraceRecorder,
@@ -332,7 +292,7 @@ public struct JobRunner: Sendable {
 	///   - trace: 抄本。
 	///   - finished: 跑到哪裡了；第一次等待才寫那一行說明。
 	/// - Returns: 還要不要再開一次。
-	private func waitBeforeAnotherGuest(
+	internal func waitBeforeAnotherGuest(
 		_ plan: JobPlan,
 		before deadline: Date,
 		recording trace: TraceRecorder,
@@ -364,15 +324,15 @@ public struct JobRunner: Sendable {
 
 	/// 取這件 job 全程共用的那份「喊停之後的寬限」；還沒起過才起。
 	///
-	/// 等容量與跑 job 兩段都在看它，而正式路徑的那份等待是「等到喊停，再睡一段寬限」⇒ 兩段各起
-	/// 一份的話，先等過容量再進環境時寬限等於從頭再算一次，喊停到真正放手的上限變成兩段相加
+	/// 開環境、等容量與跑 job 三段都在看它，而正式路徑的那份等待是「等到喊停，再睡一段寬限」⇒ 各段
+	/// 各起一份的話，換到下一段時寬限等於從頭再算一次，喊停到真正放手的上限變成幾段相加
 	/// （見 ``FinishedRun/stopGrace``）。
 	///
 	/// - Parameters:
 	///   - abortAfterStop: 收到停止訊號、寬限也用完時才回來的等待。
 	///   - finished: 跑到哪裡了；那份寬限存在它身上。
 	/// - Returns: 共用的那一份。
-	private func grace(
+	internal func grace(
 		waiting abortAfterStop: @escaping @Sendable () async -> Void,
 		progress finished: FinishedRun
 	) -> Task<Void, Never> {
@@ -462,7 +422,7 @@ public struct JobRunner: Sendable {
 	/// - Returns: 這次的結果；寬限到期時為環境層失敗，預算用完時為逾時——但預算用完之前已經有
 	///   步驟失敗過的話，死因仍是那個失敗。
 	/// - Throws: ``ExecutionBackendError``，同 ``execute(_:in:on:before:recording:failing:)``。
-	private func runOrAbort(
+	internal func runOrAbort(
 		_ plan: JobPlan,
 		in workspace: JobWorkspace,
 		on guest: GuestIdentifier,
@@ -609,7 +569,7 @@ public struct JobRunner: Sendable {
 	}
 
 	/// 收尾成一份結果；trace 在此刻收攏，之後不再寫入。
-	private func report(
+	internal func report(
 		_ plan: JobPlan,
 		outcome: JobOutcome,
 		reason: JobFailureReason? = nil,
