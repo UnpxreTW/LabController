@@ -68,19 +68,39 @@ public enum JobAdmission: Sendable, Equatable {
 		let blocking: [UnsupportedJobFeature] = features.filter { $0.severity == .fatal }
 		guard blocking.isEmpty else { return .rejected(.init(features: blocking, masker: masker)) }
 		let budget: Int = timeoutPolicy.effectiveSeconds(declaredSeconds: job.runnerInfo?.timeoutSeconds)
+		let variables: [JobVariable] = effective(job.variables)
 		return .accepted(
 			.init(
 				jobIdentifier: job.id,
 				git: job.gitInfo,
 				steps: clamped(job.steps, toSeconds: budget),
-				environment: job.variables.filter { !$0.file },
-				fileVariables: job.variables.filter(\.file),
+				environment: variables.filter { !$0.file },
+				fileVariables: variables.filter(\.file),
 				masker: masker,
 				timeoutSeconds: budget,
 				warnings: features.filter { $0.severity == .warning },
 				artifacts: job.artifacts
 			)
 		)
+	}
+
+	/// 同名變數只留最後出現的那一份，位置照它自己的那一格。
+	///
+	/// **同名是正常的 payload**：pipeline 變數可以覆寫 CI 檔已宣告的同名變數，站台照樣把兩份都
+	/// 送過來。本側依 payload 順序取後出現者——等同把每一份依序 `export` 之後 shell 留下的那個值。
+	///
+	/// **要在拆成環境與檔案兩堆之前做**：兩份可能一個是檔案型、一個不是，勝出的那份連同它的
+	/// `file`／`masked` 旗標一起勝出，才會落到正確的那一堆；拆完再去重的話，原始順序已經丟了。
+	///
+	/// 遮蔽規則不吃這份結果、仍吃全部變數：被蓋掉的那份若標了 `masked`，它的值照樣可能出現在
+	/// trace 裡。
+	private static func effective(_ variables: [JobVariable]) -> [JobVariable] {
+		var seen: Set<String> = []
+		var kept: [JobVariable] = []
+		for variable in variables.reversed() where seen.insert(variable.key).inserted {
+			kept.append(variable)
+		}
+		return kept.reversed()
 	}
 
 	/// 把每個步驟宣告的逾時夾進本次 job 的預算內。
