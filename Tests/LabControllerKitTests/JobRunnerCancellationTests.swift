@@ -71,12 +71,17 @@ private final class JobRunnerCancellationTests {
 		)
 		// 這道閘不開＝那一輪等待永遠等不完，於是只剩「取消」這一邊交得出結果。
 		let waiting: TestGate = .init()
+		// 取消落在等容量的那一輪裡：開環境那一段也在聽取消，一開始就按下的話，它可能在開環境時就收場。
+		let canceled: TestGate = .init()
 		let lines: Mutex<[String]> = .init([])
 		let levels: Mutex<[Logger.Level]> = .init([])
 		let runner: JobRunner = .init(
 			backend: backend,
-			abortWhenCanceled: {},
-			waitBeforeRetry: { _ in await waiting.wait() },
+			abortWhenCanceled: { await canceled.wait() },
+			waitBeforeRetry: { _ in
+				canceled.open()
+				await waiting.wait()
+			},
 			logger: CapturingLogHandler.logger { level, line in
 				lines.withLock { $0.append(line) }
 				levels.withLock { $0.append(level) }

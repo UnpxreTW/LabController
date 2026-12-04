@@ -61,14 +61,15 @@ private final class JobRunnerWatchdogTests {
 		)
 		// 這道閘不開＝預算永遠沒用完，看門於是從頭到尾停在等待裡。
 		let budget: TestGate = .init()
-		let waited: Mutex<Duration?> = .init(nil)
+		// 開環境那一段也看預算、也經同一支等待（給的是整份宣告值），故收成一串、只認看門線那一筆。
+		let waited: Mutex<[Duration]> = .init([])
 		// 每問一次走 20 秒的時鐘：開環境那一刻是第二次問（第一次是時間原點）⇒ 剩下的預算恰是
 		// 宣告值減一步。數字寫死才擋得住「等的其實是宣告值」這種寫法。
 		let clock: SteppingClock = .init(step: 20)
 		let runner: JobRunner = .init(
 			backend: backend,
 			waitUntilDeadline: { remaining in
-				waited.withLock { $0 = remaining }
+				waited.withLock { $0.append(remaining) }
 				await budget.wait()
 			},
 			now: clock.now
@@ -78,8 +79,8 @@ private final class JobRunnerWatchdogTests {
 		#expect(report.exitCode == 0)
 		#expect(backend.destroyCount == 1)
 		#expect(try await backend.ps().isEmpty)
-		let remaining: Duration = try #require(waited.withLock { $0 })
-		#expect(remaining == .seconds(580))
+		// 開環境那一段給的是整份宣告值（600），那一筆何時被問到不保證；除此之外只能有看門線那一筆。
+		#expect(waited.withLock { $0 }.filter { $0 != .seconds(600) } == [.seconds(580)])
 		// 放掉停在等待裡的看門，理由同上一條。
 		budget.open()
 	}
