@@ -181,7 +181,11 @@ extension JobRunner {
 		progress finished: FinishedRun
 	) async throws -> GuestStart {
 		let backend: any ExecutionBackend = backend
-		let spawning: Task<GuestIdentifier, any Error> = .init { try await backend.spawn(specification) }
+		// 時間上限隨 task-local 交給後端：排隊等席位的後端要據它決定最多等多久（見
+		// `GuestStartDeadline`）。這個 Task 是在設值期間建的，繼承得到這個值。
+		let spawning: Task<GuestIdentifier, any Error> = GuestStartDeadline.$current.withValue(deadline) {
+			.init { try await backend.spawn(specification) }
+		}
 		let race: RunRace = .init()
 		let spawned: Task<Void, Never> = .init {
 			// 成敗都算這一邊走完：結果在收場之後由 `spawning.value` 原樣取回。
