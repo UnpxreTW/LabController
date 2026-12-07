@@ -136,14 +136,13 @@ if let run: RunCommand = parsedCommand as? RunCommand {
 	// 併發額度，而登記簿是新起來的行程唯一認得出「上一輪留下哪幾台」的東西（見
 	// `RegisteringExecutionBackend`）。包在外面而不是各處自己記，是為了讓開與收的每一條路徑都
 	// 經過它，沒有哪一條繞得過去。
-	let backend: RegisteringExecutionBackend = .init(
-		wrapping: NymphExecutionBackend(
-			transport: UnixSocketNymphTransport(socketPath: run.resolvedSocketPath),
-			configuration: run.backendConfiguration
-		),
-		registry: registry,
-		logger: logger
-	)
+	let backend: RegisteringExecutionBackend
+	do {
+		backend = try .init(wrapping: run.executionBackend(), registry: registry, logger: logger)
+	} catch {
+		logger.log(level: .error, "execution backend unusable: \(GitLabAPIError.safeDescription(of: error))")
+		exit(1)
+	}
 	// 回收擺在領第一件之前：這一刻手上一件 job 都還沒有，登記在案的必定是上一輪留下來的。結果
 	// 不看——收了幾台、哪幾台沒收成都已經逐行寫進紀錄，而一台都沒收成也不是不開工的理由。
 	// 試幾輪而不是一輪：機器重開時服務管理器把兩邊同時拉起，lab-controller 先到的話第一輪
