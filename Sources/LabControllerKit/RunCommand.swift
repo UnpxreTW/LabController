@@ -75,6 +75,17 @@ public struct RunCommand: ParsableCommand {
 	@Option(help: "Path to the nymph socket; defaults to the location nymph itself computes.")
 	public var socket: String?
 
+	/// 開環境要經哪一個後端；未給時直連 nymph。
+	@Option(help: "Where guests come from: nymph (ask nymph directly) or broker (queue for a seat through a seat broker).")
+	public var backend: ExecutionBackendKind = .nymph
+
+	/// 席位代理的 socket 檔路徑；`--backend broker` 時必填，其餘時候不收。
+	///
+	/// 沒有預設值：席位代理的 socket 放在哪裡由部署決定，猜一個路徑出來，猜錯時看到的只是
+	/// 「連不上」，而不是「這個旗標沒給」。
+	@Option(help: "Path to the seat broker's socket; required with --backend broker.")
+	public var brokerSocket: String?
+
 	/// 每台 guest 要求的 vCPU 數。
 	@Option(help: "vCPUs requested for each guest.")
 	public var cpus: Int = 4
@@ -129,6 +140,52 @@ public struct RunCommand: ParsableCommand {
 			client: .init(transport: URLSessionTransport(artifactUploadResourceTimeout: .init(artifactUploadTimeout))),
 			logger: logger
 		)
+	}
+
+	/// 檢查後端與 socket 旗標搭不搭得起來。
+	///
+	/// **搭錯一律拒收、不默默忽略**：`--backend broker` 卻只給了 `--socket` 時，照樣跑起來的話
+	/// 那一份 socket 路徑根本沒被用到，而操作者以為自己接上了席位代理。
+	///
+	/// - Throws: `ValidationError`：選了席位代理卻沒給 `--broker-socket`，或兩邊的 socket 旗標
+	///   給錯了後端。
+	public func validate() throws {
+		switch backend {
+		case .nymph:
+			guard brokerSocket == nil else { throw ValidationError("--broker-socket only applies with --backend broker.") }
+		case .broker:
+			guard brokerSocket != nil else { throw ValidationError("--backend broker requires --broker-socket.") }
+			guard socket == nil else {
+				throw ValidationError("--socket only applies with --backend nymph; use --broker-socket.")
+			}
+		}
+	}
+
+	/// 由已解析的旗標值組出開環境的後端，經 Unix socket 連過去。
+	///
+	/// - Returns: `--backend` 選的那一個後端。
+	/// - Throws: `ValidationError`：選了席位代理卻沒給 `--broker-socket`（未經 ``validate()`` 時）。
+	public func executionBackend() throws -> any ExecutionBackend {
+		switch backend {
+		case .nymph:
+			return executionBackend(over: UnixSocketNymphTransport(socketPath: resolvedSocketPath))
+		case .broker:
+			guard let brokerSocket else { throw ValidationError("--backend broker requires --broker-socket.") }
+			return executionBackend(over: UnixSocketNymphTransport(socketPath: brokerSocket))
+		}
+	}
+
+	/// 由已解析的旗標值組出開環境的後端，走給定的傳輸。
+	///
+	/// - Parameter transport: 與後端之間的線；兩個後端都是一行請求換一行回應。
+	/// - Returns: `--backend` 選的那一個後端。
+	public func executionBackend(over transport: any NymphTransport) -> any ExecutionBackend {
+		switch backend {
+		case .nymph:
+			NymphExecutionBackend(transport: transport, configuration: backendConfiguration)
+		case .broker:
+			BrokerExecutionBackend(transport: transport, configuration: backendConfiguration)
+		}
 	}
 
 	public init() {}
