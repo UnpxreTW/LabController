@@ -36,32 +36,7 @@ public struct NymphExecutionBackend: ExecutionBackend {
 	/// - Returns: 新 guest 的識別碼。
 	/// - Throws: ``ExecutionBackendError``。
 	public func spawn(_ specification: GuestSpecification) async throws -> GuestIdentifier {
-		guard case let .alias(golden) = specification.image else {
-			throw ExecutionBackendError.requestRejected(
-				detail: "nymph 只認基底別名，主機路徑在這個後端沒有對應的請求欄位"
-			)
-		}
-		let response: NymphResponse = try await exchange(.spawn(.init(
-			golden: golden,
-			os: configuration.os,
-			cpus: configuration.cpus,
-			memoryGiB: configuration.memoryGiB,
-			wait: true,
-			readinessTimeoutSeconds: configuration.readinessTimeoutSeconds
-		)))
-		guard case let .spawn(result) = response else { throw Self.unexpected(response, verb: "spawn", guest: nil) }
-		let guest: GuestIdentifier = .init(result.identifier)
-		guard result.state == .ready else {
-			try? await destroy(guest)
-			throw ExecutionBackendError.guestNotReady(guest, state: Self.guestState(from: result.state))
-		}
-		do {
-			try await inject(specification.injectedFiles, into: guest)
-		} catch {
-			try? await destroy(guest)
-			throw error
-		}
-		return guest
+		try await spawn(specification) { NymphRequest.spawn($0) }
 	}
 
 	/// 在指定 guest 裡跑一道命令。
@@ -131,6 +106,51 @@ public struct NymphExecutionBackend: ExecutionBackend {
 		self.transport = transport
 		self.configuration = configuration
 		self.now = now
+	}
+
+	// MARK: Internal
+
+	/// 開一台 guest；開環境那一行由呼叫端組，其餘（拒收主機路徑、未就緒即清、寫注入檔）共用。
+	///
+	/// 開環境那一行交給呼叫端組，是為了讓經席位代理開環境的 ``BrokerExecutionBackend`` 在同一份
+	/// 參數上多帶兩欄，而回應與失敗的處理只有這一份。
+	///
+	/// - Parameters:
+	///   - specification: 基底與注入檔。
+	///   - request: 由 nymph 的開環境參數組出要送出去的那一則請求。
+	/// - Returns: 新 guest 的識別碼。
+	/// - Throws: ``ExecutionBackendError``。
+	internal func spawn(
+		_ specification: GuestSpecification,
+		sending request: (NymphRequest.SpawnParams) -> some Encodable
+	) async throws -> GuestIdentifier {
+		guard case let .alias(golden) = specification.image else {
+			throw ExecutionBackendError.requestRejected(
+				detail: "nymph 只認基底別名，主機路徑在這個後端沒有對應的請求欄位"
+			)
+		}
+		let parameters: NymphRequest.SpawnParams = .init(
+			golden: golden,
+			os: configuration.os,
+			cpus: configuration.cpus,
+			memoryGiB: configuration.memoryGiB,
+			wait: true,
+			readinessTimeoutSeconds: configuration.readinessTimeoutSeconds
+		)
+		let response: NymphResponse = try await exchange(encoding: request(parameters))
+		guard case let .spawn(result) = response else { throw Self.unexpected(response, verb: "spawn", guest: nil) }
+		let guest: GuestIdentifier = .init(result.identifier)
+		guard result.state == .ready else {
+			try? await destroy(guest)
+			throw ExecutionBackendError.guestNotReady(guest, state: Self.guestState(from: result.state))
+		}
+		do {
+			try await inject(specification.injectedFiles, into: guest)
+		} catch {
+			try? await destroy(guest)
+			throw error
+		}
+		return guest
 	}
 
 	// MARK: Private
@@ -210,14 +230,13 @@ public struct NymphExecutionBackend: ExecutionBackend {
 			}
 		}
 		switch error.code {
-		case "admission_denied":
+		case "admission_denied", "seat_wait_timeout", "insufficient_memory":
 			// 對面這則只表示「現在沒有餘裕」，而不是這個請求不成立：同一份規格晚一點再送多半
-			// 就開得起來，故與下面那幾則分開，呼叫端才有辦法等。
+			// 就開得起來，故與下面那幾則分開，呼叫端才有辦法等。後兩則只有經席位代理時才會
+			// 出現（時限內沒輪到席位、記憶體不夠），性質相同。
 			return .capacityUnavailable(detail: "\(error.code)：\(error.message)")
-
 		case "golden_not_found", "clone_failed", "engine_unavailable", "not_apple_silicon":
 			return .requestRejected(detail: "\(error.code)：\(error.message)")
-
 		default:
 			// 含 `transport_failure`／`timed_out`／`ip_unavailable`／`internal_error`，以及對面
 			// 之後才加的碼：本側沒有更好的處置，一律當成「這個後端當下用不了」，`detail` 留在
@@ -237,6 +256,12 @@ public struct NymphExecutionBackend: ExecutionBackend {
 
 	/// 送一則請求、收一則回應；編碼、傳輸、解碼三段的失敗都收成後端用不了。
 	private func exchange(_ request: NymphRequest) async throws -> NymphResponse {
+		try await exchange(encoding: request)
+	}
+
+	/// 送一則任意形狀的請求、收一則 nymph 形狀的回應；開環境那一則可能是別的形狀（見
+	/// ``spawn(_:sending:)``）。
+	private func exchange(encoding request: some Encodable) async throws -> NymphResponse {
 		let requestLine: Data
 		do {
 			requestLine = try JSONEncoder().encode(request)
