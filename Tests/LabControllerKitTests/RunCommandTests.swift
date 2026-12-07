@@ -7,6 +7,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 import ArgumentParser
+import Foundation
 import LabControllerKit
 import Testing
 
@@ -153,5 +154,72 @@ private final class RunCommandTests {
 		)
 		#expect(register is RegisterCommand)
 		#expect(try LabControllerCommand.parseAsRoot([]) is LabControllerCommand)
+	}
+
+	/// `--backend` 未給時直連 nymph；席位代理要配 `--broker-socket`，兩邊的 socket 旗標給錯
+	/// 後端時當場拒收。
+	@Test
+	private func `run picks a backend and checks its socket flag`() throws {
+		let fallback: RunCommand = try #require(try LabControllerCommand.parseAsRoot(minimalArguments) as? RunCommand)
+		#expect(fallback.backend == .nymph)
+		#expect(fallback.brokerSocket == nil)
+		let broker: RunCommand = try #require(
+			try LabControllerCommand.parseAsRoot(
+				minimalArguments + ["--backend", "broker", "--broker-socket", "/tmp/broker.sock"]
+			) as? RunCommand
+		)
+		#expect(broker.backend == .broker)
+		#expect(broker.brokerSocket == "/tmp/broker.sock")
+		for arguments: [String] in [
+			["--backend", "broker"],
+			["--broker-socket", "/tmp/broker.sock"],
+			["--backend", "broker", "--broker-socket", "/tmp/broker.sock", "--socket", "/tmp/nymph.sock"],
+			["--backend", "elsewhere"]
+		] {
+			#expect(throws: (any Error).self) {
+				try LabControllerCommand.parseAsRoot(minimalArguments + arguments)
+			}
+		}
+	}
+
+	/// 不給 `--backend` 時組出來的是 nymph 後端，開環境送出去的那一行逐欄照寫死的那一份——只六欄、
+	/// 不帶來源與等席秒數。比的是解開之後的 JSON：編碼器不保證鍵的順序。
+	@Test
+	private func `run without a backend flag sends the spawn line it always has`() async throws {
+		let run: RunCommand = try #require(
+			try LabControllerCommand.parseAsRoot(minimalArguments + ["--cpus", "6"]) as? RunCommand
+		)
+		let chosen: ScriptedNymphTransport = .init([readySpawn])
+		let backend: any ExecutionBackend = run.executionBackend(over: chosen)
+		#expect(backend is NymphExecutionBackend)
+		_ = try await backend.spawn(.init(image: run.image))
+		let line: Data = try #require(chosen.requests.withLock { $0.first })
+		let expected: [String: Any] = try object(.init(#"""
+			{"golden":"golden-xcode","os":"mac","cpus":6,"memoryGiB":4,"wait":true,"readinessTimeoutSeconds":180}
+			"""#.utf8))
+		#expect(try same(parameters(of: line, verb: "spawn"), expected))
+	}
+
+	/// 選席位代理時，開環境那一行多出來源與等席秒數兩欄，其餘六欄照旗標原樣送出。
+	@Test
+	private func `run with the broker backend adds a tenant and a seat wait`() async throws {
+		let run: RunCommand = try #require(
+			try LabControllerCommand.parseAsRoot(
+				minimalArguments + ["--backend", "broker", "--broker-socket", "/tmp/broker.sock", "--cpus", "6"]
+			) as? RunCommand
+		)
+		let transport: ScriptedNymphTransport = .init([#"{"spawn":{"_0":{"id":"mfly-1","state":"ready"}}}"#])
+		let backend: any ExecutionBackend = run.executionBackend(over: transport)
+		#expect(backend is BrokerExecutionBackend)
+		_ = try await backend.spawn(.init(image: run.image))
+		let line: Data = try #require(transport.requests.withLock { $0.first })
+		let sent: [String: Any] = try parameters(of: line, verb: "spawn")
+		#expect(Set(sent.keys) == [
+			"golden", "os", "cpus", "memoryGiB", "wait", "readinessTimeoutSeconds", "tenant", "seatWaitSeconds"
+		])
+		#expect(sent["golden"] as? String == "golden-xcode")
+		#expect(sent["cpus"] as? Int == 6)
+		#expect(sent["tenant"] as? String == "gitlab-ci")
+		#expect(sent["seatWaitSeconds"] is Int)
 	}
 }
