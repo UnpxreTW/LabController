@@ -10,41 +10,13 @@ import Foundation
 import LabControllerKit
 import Testing
 
-/// 把一行請求解成 JSON 物件；解不出即測試失敗。
-private func object(_ line: Data) throws -> [String: Any] {
-	try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
-}
-
-/// 取出某個動詞的參數物件；動詞不對即測試失敗。
-private func parameters(of line: Data, verb: String) throws -> [String: Any] {
-	let envelope: [String: Any] = try #require(try object(line)[verb] as? [String: Any])
-	return try #require(envelope["_0"] as? [String: Any])
-}
-
 /// 取送出去的第一行；一行都沒送即測試失敗。
 private func firstLine(of transport: ScriptedNymphTransport) throws -> Data {
 	try #require(transport.requests.withLock { $0.first })
 }
 
-/// 兩個 JSON 物件是否逐欄相同；鍵的順序不算差異。
-private func same(_ lhs: [String: Any], _ rhs: [String: Any]) -> Bool {
-	NSDictionary(dictionary: lhs) == NSDictionary(dictionary: rhs)
-}
-
 /// 本檔共用的組態：macOS guest、其餘取預設。
 private let configuration: NymphBackendConfiguration = .init(os: .mac)
-
-/// 本檔共用的固定時刻，測試不取系統時鐘。
-private let fixedNow: Date = .init(timeIntervalSince1970: 1_800_000_000)
-
-/// 開一台 guest 之後、對面回來的那一行。
-private let readySpawn: String = #"{"spawn":{"_0":{"id":"mfly-1","state":"ready","ip":"192.0.2.10"}}}"#
-
-/// 一行成功且無輸出的 execute 回應。
-private let emptyExecute: String = #"{"execute":{"_0":{"standardOutput":"","standardError":"","exit":0}}}"#
-
-/// 一行成功的 destroy 回應。
-private let destroyed: String = #"{"destroy":{"_0":{"id":"mfly-1","destroyed":true}}}"#
 
 // MARK: - NymphExecutionBackendTests
 
