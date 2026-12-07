@@ -54,7 +54,9 @@ lab-controller run \
 | `--token-file` | 必填 | 存著 runner 認證 token 的檔案。 |
 | `--golden` | 必填 | 每件 job 各複製一份的基底別名。 |
 | `--os` | 必填 | 要開哪一種環境：`mac` 或 `linux`。 |
-| `--socket` | nymph 自己算出來的路徑 | nymph socket 的路徑。 |
+| `--socket` | nymph 自己算出來的路徑 | nymph socket 的路徑；只在 `--backend nymph` 時收。 |
+| `--backend` | `nymph` | 開環境經哪一個後端：`nymph` 直連 nymph，`broker` 經席位代理排隊等席位（見下節）。 |
+| `--broker-socket` | 無 | 席位代理 socket 的路徑；`--backend broker` 時必填，其餘時候不收。 |
 | `--registry` | 家目錄下的 `.lab-controller/sessions.json` | 記錄本行程開出去哪些環境的檔案；重啟之後靠它回收上一輪留下的殘骸。同一台機器跑兩份時各給一份，並放在只有擁有者寫得進去的目錄下。 |
 | `--cpus` | `4` | 每台環境要幾顆 vCPU。 |
 | `--memory-gib` | `4` | 每台環境要多少記憶體，單位 GiB。 |
@@ -62,6 +64,14 @@ lab-controller run \
 | `--stop-grace` | `30` | 收到停止訊號之後，跑著的 job 還能再跑幾秒。 |
 | `--once` | 關 | 處理完一件 job 就結束。 |
 | `--log-level` | `info` | 紀錄門檻；未給時看 `LOG_LEVEL`。 |
+
+## 經席位代理開環境
+
+`--backend broker` 時，開環境的請求改送到 `--broker-socket` 指定的席位代理，排隊等到一個席位才開機；其餘請求與 nymph 直連時相同。這件 job 最多排隊等它剩下的時間預算，扣掉 `--readiness-timeout` 與留給取碼和收尾的 60 秒；不足 1 秒時仍等 1 秒。
+
+時限內沒輪到席位（`seat_wait_timeout`）、記憶體不夠（`insufficient_memory`），都與 nymph 的 `admission_denied` 同樣當成「當下沒有餘裕」：隔 15 秒再問一次，等待吃的是這件 job 自己的時間預算，用完才收成環境層失敗。
+
+排隊期間收到停止訊號時，那一次請求不會先被撤回；行程結束時連線跟著關掉。站台取消時行程還在跑，那一次請求會留在隊伍裡，輪到之後開出來的環境當場焚毀。
 
 ## 紀錄
 
