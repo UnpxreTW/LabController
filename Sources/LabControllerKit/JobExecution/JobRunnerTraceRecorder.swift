@@ -23,15 +23,20 @@ extension JobRunner {
 	internal final class TraceRecorder: Sendable {
 
 		/// 以遮蔽規則建立。
-		internal init(masker: TraceMasker) {
+		///
+		/// - Parameters:
+		///   - masker: 遮蔽規則。
+		///   - live: 跑的期間要同步接上已放行內容的那一份；不給時只累積在抄本裡。
+		internal init(masker: TraceMasker, live: JobLiveTrace? = nil) {
 			self.state = .init(.init(stream: .init(masker: masker)))
+			self.live = live
 		}
 
 		/// 寫一行；空字串不寫，免得 trace 裡多出成排的空行。
 		internal func write(_ line: String) {
 			guard !line.isEmpty else { return }
 			state.withLock { state in
-				state.released += state.stream.append(line + "\n")
+				release(state.stream.append(line + "\n"), into: &state)
 			}
 		}
 
@@ -45,9 +50,23 @@ extension JobRunner {
 		internal func finish() -> String {
 			state.withLock { state in
 				state.closed = true
-				state.released += state.stream.flush()
+				release(state.stream.flush(), into: &state)
+				// 第一次收攏就凍結：之後補進抄本的行不會進站台上那一份。
+				live?.freeze()
 				return state.released
 			}
+		}
+
+		/// 把剛放行的一段併進抄本，同時接到跑的期間那一份。
+		///
+		/// 兩者在同一次上鎖裡接上，站台上那一份因此與抄本同一個順序、恆為抄本的前綴。
+		///
+		/// - Parameters:
+		///   - released: 剛放行的內容。
+		///   - state: 受鎖保護的內部狀態。
+		private func release(_ released: String, into state: inout State) {
+			state.released += released
+			live?.append(released)
 		}
 
 		/// 緩衝器與已放行的內容。
@@ -71,6 +90,9 @@ extension JobRunner {
 
 		/// 受鎖保護的內部狀態。
 		private let state: Mutex<State>
+
+		/// 跑的期間要同步接上已放行內容的那一份。
+		private let live: JobLiveTrace?
 	}
 }
 
@@ -103,7 +125,7 @@ extension JobRunner.TraceRecorder {
 			state.origin = origin
 			let elapsed: String = .init(format: "%.3f", instant.timeIntervalSince(origin))
 			let line: String = "[lab_controller] stage=\(stage) t=\(instant.formatted(.iso8601)) elapsed=\(elapsed)s"
-			state.released += state.stream.append(line + "\n")
+			release(state.stream.append(line + "\n"), into: &state)
 		}
 	}
 }
