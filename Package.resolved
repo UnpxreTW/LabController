@@ -1,5 +1,5 @@
 {
-  "originHash" : "738d199b272901a67afd5a4adbce4a9ab57b5fde32469aaeefb56228ef17b03b",
+  "originHash" : "843b091b45caaca05f4ef0e96a9959c58e359be7982b2629d667e0b3dc82e96a",
   "pins" : [
     {
       "identity" : "swift-argument-parser",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/UnpxreTW/SwiftStyleKit.git",
       "state" : {
-        "revision" : "bdbad295d10c00c742df250a176e3b119351d634",
-        "version" : "2.1.0"
+        "revision" : "c4f6c9efb40f1ca10e6d04fb17112b6bf8da2d73",
+        "version" : "2.2.0"
       }
     }
   ],
