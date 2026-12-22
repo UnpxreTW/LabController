@@ -15,8 +15,9 @@ import Logging
 /// 競賽，擺在一起時讀的人得在兩場競賽之間來回對照。
 ///
 /// **為什麼這一段也要賽跑**：``ExecutionBackend/spawn(_:)`` 要等到環境可以收命令才回，後端忙或
-/// 開機卡住時這一等可以很久，而它不吃 Task 取消。開環境這一段若只在兩次開環境之間看停止訊號，
-/// 卡在這一等裡的行程聽不到喊停、站台取消與時間預算，只能等後端自己回來，或被服務管理器強殺。
+/// 開機卡住時這一等可以很久，而且不是每個後端都能在取消時撤回它。開環境這一段若只在兩次開環境
+/// 之間看停止訊號，卡在這一等裡的行程聽不到喊停、站台取消與時間預算，只能等後端自己回來，或被
+/// 服務管理器強殺。
 extension JobRunner {
 
 	/// 開環境那一段的四種收法。
@@ -161,9 +162,9 @@ extension JobRunner {
 
 	/// 開一個環境，或在停止寬限、站台取消、時間預算任一邊先到時放手。
 	///
-	/// - Important: **放手不等於取消那一次開環境**：請求多半已經送到後端，後端照樣會把環境開起來，
-	///   而識別碼要等它回來才拿得到。放手之後那一次請求留著繼續等，回來的環境當場焚毀
-	///   （見 ``destroyWhenItArrives(_:for:)``）。
+	/// - Important: **放手不等於那一次開環境就此作廢**：請求多半已經送到後端，後端照樣可能把環境
+	///   開起來，而識別碼要等它回來才拿得到。能撤回的後端就撤回，撤不回來的留著繼續等，回來的環境
+	///   當場焚毀（見 ``giveUp(on:for:)``）。
 	///
 	/// - Parameters:
 	///   - plan: 消化過的 payload。
@@ -224,13 +225,13 @@ extension JobRunner {
 		case .ranToEnd:
 			return .started(try await spawning.value)
 		case .aborted:
-			destroyWhenItArrives(spawning, for: plan)
+			giveUp(on: spawning, for: plan)
 			return .stopped
 		case .canceled:
-			destroyWhenItArrives(spawning, for: plan)
+			giveUp(on: spawning, for: plan)
 			return .canceled
 		case .timedOut:
-			destroyWhenItArrives(spawning, for: plan)
+			giveUp(on: spawning, for: plan)
 			return .outOfTime
 		}
 	}
@@ -258,13 +259,27 @@ extension JobRunner {
 		return startDeadline
 	}
 
+	/// 不再等那一次開環境：後端撤得回來就撤回，環境仍開了起來就焚毀。
+	///
+	/// 撤回與焚毀兩件都要做：取消可能與成功的回應同時到，那時環境已經交到本側手上。
+	///
+	/// - Parameters:
+	///   - spawning: 放手時還在等的那一次開環境。
+	///   - plan: 消化過的 payload。
+	private func giveUp(on spawning: Task<GuestIdentifier, any Error>, for plan: JobPlan) {
+		if backend.withdrawsSpawnOnCancellation { spawning.cancel() }
+		destroyWhenItArrives(spawning, for: plan)
+	}
+
 	/// 放手之後，那一次開環境若仍把環境開了起來，就在它回來的那一刻焚毀。
 	///
 	/// 經同一個 ``backend`` 焚毀：包著登記簿那一層時，回來的環境先被登記、焚毀之後再劃掉，行程
 	/// 在這中間結束的話，下一次啟動的回收仍收得到它。
 	///
 	/// - Warning: 這一條活不過行程：請求還沒回來時行程就結束了（喊停之後回寫完即退出），對面
-	///   照樣開出來的那一台沒有任何識別碼留在本側，登記簿與回收都看不到它。
+	///   照樣開出來的那一台沒有任何識別碼留在本側，登記簿與回收都看不到它。後端能撤回
+	///   （見 ``ExecutionBackend/withdrawsSpawnOnCancellation``）的話，還沒回來的那一台多半由對面收拾；已經
+	///   回來、還沒登記的那一台，仍只靠這一條。
 	///
 	/// - Parameters:
 	///   - spawning: 放手時還在等的那一次開環境。

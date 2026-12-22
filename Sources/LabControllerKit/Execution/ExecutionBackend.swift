@@ -24,6 +24,15 @@
 /// 跑完了就回 ``CommandResult``，非零結束碼在裡面。
 public protocol ExecutionBackend: Sendable {
 
+	/// 正在等 ``spawn(_:)`` 的 Task 被取消時，這個後端能不能就此撤回那一次請求、不留下環境。
+	///
+	/// 預設是 false：請求送出去之後，後端多半照樣會把環境開起來，而識別碼要等它回來才拿得到；
+	/// 這時斷線只會留下一台沒有人收得到的環境。確定對面會收拾的後端才回 true。
+	///
+	/// - Important: true 不保證一定撤得回來。回應可能在取消的同時就到了，``spawn(_:)`` 這時照常
+	///   交出環境，呼叫端仍要把它焚毀。
+	var withdrawsSpawnOnCancellation: Bool { get }
+
 	/// 依規格開一個執行環境，回到可以收命令的程度才回。
 	///
 	/// **回來時就該是 ``GuestState/running``**：把「開了但還不能用」留給呼叫端自己輪詢，等於
@@ -73,7 +82,12 @@ public protocol ExecutionBackend: Sendable {
 	func destroy(_ guest: GuestIdentifier) async throws
 }
 
-public extension ExecutionBackend {
+extension ExecutionBackend {
+
+	/// 取消時不撤回，等環境回來。
+	public var withdrawsSpawnOnCancellation: Bool {
+		false
+	}
 
 	/// 開一個環境、跑完給定的工作、無論結果如何都把它焚毀。
 	///
@@ -89,7 +103,7 @@ public extension ExecutionBackend {
 	///   - body: 拿到環境識別碼之後要做的事。
 	/// - Returns: `body` 的回傳值。
 	/// - Throws: `body` 拋出的錯；`body` 正常結束時，焚毀若失敗則拋焚毀的錯。
-	func withGuest<Value>(
+	public func withGuest<Value>(
 		_ specification: GuestSpecification,
 		do body: (GuestIdentifier) async throws -> Value
 	) async throws -> Value {

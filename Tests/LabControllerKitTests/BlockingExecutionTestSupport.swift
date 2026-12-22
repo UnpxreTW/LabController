@@ -57,6 +57,38 @@ internal final class TestGate: Sendable {
 
 }
 
+// MARK: - within
+
+/// 等一件可能永遠停住的工作，最多等 `limit`；逾時回 nil。
+///
+/// 工作跑在另一顆 Task 裡、與一段睡眠賽跑：停住的工作不吃取消，直接 `await` 它的話，測試時限
+/// 到了也收不掉，整個測試行程跟著停住。逾時之後那顆 Task 留著不管，行程結束時一併收掉。
+///
+/// - Parameters:
+///   - limit: 最多等多久。
+///   - work: 要等的那件工作。
+/// - Returns: 工作的結果；逾時為 nil。
+internal func within<Value: Sendable>(
+	_ limit: Duration = .seconds(30),
+	_ work: @escaping @Sendable () async -> Value
+) async -> Value? {
+	let result: Mutex<Value?> = .init(nil)
+	let done: TestGate = .init()
+	Task {
+		let value: Value = await work()
+		result.withLock { $0 = value }
+		done.open()
+	}
+	let timer: Task<Void, Never> = .init {
+		// `try?`：睡眠只會因取消而中斷，那時工作已經先回來了，開閘也無害。
+		try? await Task.sleep(for: limit)
+		done.open()
+	}
+	await done.wait()
+	timer.cancel()
+	return result.withLock { $0 }
+}
+
 // MARK: - BlockingExecutionBackend
 
 /// 命令送進去就停在那裡、直到測試放行才結束的後端。

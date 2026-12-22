@@ -38,10 +38,16 @@ public struct BrokerExecutionBackend: ExecutionBackend {
 	/// 回逾時，交給呼叫端的時間上限收場。
 	public static let minimumSeatWait: Duration = .seconds(1)
 
+	/// 取消時撤回：席位代理看到連線關掉，就讓還在排隊的請求離隊；已經在開機的，開好之後由它焚毀。
+	public var withdrawsSpawnOnCancellation: Bool {
+		true
+	}
+
 	/// 排隊等一個席位、開一台 guest、等到可以收命令，再把注入檔逐份寫進去。
 	///
 	/// 等席時間取這件 job 剩下的時間預算，扣掉就緒等待與 ``reservedAfterReady``，一次長等待、
-	/// 不切成短段重問（見 ``seatWait(until:now:readinessTimeout:)``）。
+	/// 不切成短段重問（見 ``seatWait(until:now:readinessTimeout:)``）。等的期間 Task 被取消就關掉
+	/// 那條連線、不再等（見 ``withdrawsSpawnOnCancellation``）。
 	///
 	/// - Parameter specification: 基底與注入檔。
 	/// - Returns: 新 guest 的識別碼。
@@ -55,7 +61,7 @@ public struct BrokerExecutionBackend: ExecutionBackend {
 		)
 		// 線上欄位是整秒：`seatWait(until:now:readinessTimeout:)` 只回整秒，這裡不會捨掉任何東西。
 		let seatWaitSeconds: Int = .init(seatWait.components.seconds)
-		return try await core.spawn(specification) { base in
+		return try await core.spawn(specification, closingOnCancellation: true) { base in
 			BrokerRequest.spawn(.init(base, tenant: Self.tenant, seatWaitSeconds: seatWaitSeconds))
 		}
 	}

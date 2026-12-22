@@ -55,6 +55,11 @@ public struct RegisteringExecutionBackend: ExecutionBackend {
 	/// 對齊的是「服務管理器把後端也拉起來」要花的時間，量級是秒。
 	public static let defaultRetryInterval: Duration = .seconds(10)
 
+	/// 照底下那一層的答案：這一層不改變取消的效果。
+	public var withdrawsSpawnOnCancellation: Bool {
+		backend.withdrawsSpawnOnCancellation
+	}
+
 	/// 把上一輪留下來、登記在案的環境全部收掉。
 	///
 	/// - Warning: 啟動時呼叫，而且只在啟動時。這一刻手上一件 job 都還沒領，所以「登記在案」與
