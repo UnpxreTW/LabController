@@ -17,7 +17,7 @@ let package: Package = .init(
         .executable(name: "lab-controller", targets: ["lab-controller"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/UnpxreTW/SwiftStyleKit.git", exact: "2.1.0"),
+        .package(url: "https://github.com/UnpxreTW/SwiftStyleKit.git", exact: "2.2.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-log.git", exact: "1.18.0"),
     ],
