@@ -19,10 +19,10 @@ import Foundation
 /// 上的請求量以「開一台機器」為單位，重用省下的握手成本，換來的是要自己處理半死的連線。
 public protocol NymphTransport: Sendable {
 
-    /// 送出一行請求，回傳一行回應。
-    ///
-    /// - Parameter requestLine: 一則請求的 JSON，**不含結尾換行**；由實作補上。
-    /// - Returns: 一則回應的 JSON，**不含結尾換行**。
-    /// - Throws: ``NymphTransportError``。
-    func exchange(_ requestLine: Data) async throws -> Data
+	/// 送出一行請求，回傳一行回應。
+	///
+	/// - Parameter requestLine: 一則請求的 JSON，**不含結尾換行**；由實作補上。
+	/// - Returns: 一則回應的 JSON，**不含結尾換行**。
+	/// - Throws: ``NymphTransportError``。
+	func exchange(_ requestLine: Data) async throws -> Data
 }
