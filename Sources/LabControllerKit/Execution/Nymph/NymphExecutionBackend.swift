@@ -36,7 +36,7 @@ public struct NymphExecutionBackend: ExecutionBackend {
 	/// - Returns: 新 guest 的識別碼。
 	/// - Throws: ``ExecutionBackendError``。
 	public func spawn(_ specification: GuestSpecification) async throws -> GuestIdentifier {
-		try await spawn(specification) { NymphRequest.spawn($0) }
+		try await spawn(specification, closingOnCancellation: false) { NymphRequest.spawn($0) }
 	}
 
 	/// 在指定 guest 裡跑一道命令。
@@ -117,11 +117,14 @@ public struct NymphExecutionBackend: ExecutionBackend {
 	///
 	/// - Parameters:
 	///   - specification: 基底與注入檔。
+	///   - closingOnCancellation: 等環境回來的期間 Task 被取消時，要不要關掉那條連線、不再等。
+	///     nymph 不會因為斷線而撤回開機，直連時必須是 false。
 	///   - request: 由 nymph 的開環境參數組出要送出去的那一則請求。
 	/// - Returns: 新 guest 的識別碼。
 	/// - Throws: ``ExecutionBackendError``。
 	internal func spawn(
 		_ specification: GuestSpecification,
+		closingOnCancellation: Bool,
 		sending request: (NymphRequest.SpawnParams) -> some Encodable
 	) async throws -> GuestIdentifier {
 		guard case let .alias(golden) = specification.image else {
@@ -137,7 +140,10 @@ public struct NymphExecutionBackend: ExecutionBackend {
 			wait: true,
 			readinessTimeoutSeconds: configuration.readinessTimeoutSeconds
 		)
-		let response: NymphResponse = try await exchange(encoding: request(parameters))
+		let response: NymphResponse = try await exchange(
+			encoding: request(parameters),
+			closingOnCancellation: closingOnCancellation
+		)
 		guard case let .spawn(result) = response else { throw Self.unexpected(response, verb: "spawn", guest: nil) }
 		let guest: GuestIdentifier = .init(result.identifier)
 		guard result.state == .ready else {
@@ -260,8 +266,17 @@ public struct NymphExecutionBackend: ExecutionBackend {
 	}
 
 	/// 送一則任意形狀的請求、收一則 nymph 形狀的回應；開環境那一則可能是別的形狀（見
-	/// ``spawn(_:sending:)``）。
-	private func exchange(encoding request: some Encodable) async throws -> NymphResponse {
+	/// ``spawn(_:closingOnCancellation:sending:)``）。
+	///
+	/// - Parameters:
+	///   - request: 要送的那一則。
+	///   - closingOnCancellation: 等回應的期間 Task 被取消時，要不要關掉連線、不再等。
+	/// - Returns: 對面回的那一則。
+	/// - Throws: ``ExecutionBackendError/backendUnavailable(detail:)``。
+	private func exchange(
+		encoding request: some Encodable,
+		closingOnCancellation: Bool = false
+	) async throws -> NymphResponse {
 		let requestLine: Data
 		do {
 			requestLine = try JSONEncoder().encode(request)
@@ -270,7 +285,11 @@ public struct NymphExecutionBackend: ExecutionBackend {
 		}
 		let responseLine: Data
 		do {
-			responseLine = try await transport.exchange(requestLine)
+			responseLine = if closingOnCancellation {
+				try await transport.exchangeClosingOnCancellation(requestLine)
+			} else {
+				try await transport.exchange(requestLine)
+			}
 		} catch {
 			throw ExecutionBackendError.backendUnavailable(detail: "\(error)")
 		}

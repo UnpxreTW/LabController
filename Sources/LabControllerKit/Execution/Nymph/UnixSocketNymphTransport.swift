@@ -66,6 +66,113 @@ public struct UnixSocketNymphTransport: NymphTransport {
 		}
 	}
 
+	/// 送出一行請求、讀回一行回應；等的期間 Task 被取消就關掉連線、不再等。
+	///
+	/// **關的是整條連線、不是只關寫入端**：只關寫入端表示「請求送完了、還在等回應」，不是離開。
+	///
+	/// **回應與取消同時到時以回應為準**：已經讀得到的回應照常交回去，呼叫端才拿得到識別碼去收
+	/// 那台環境。
+	///
+	/// - Note: 回應若剛好在最後一次查看之後、連線關掉之前抵達，就不會被讀到，那台環境的識別碼也跟著
+	///   遺失。這個空隙在本側消不掉。
+	///
+	/// - Parameter requestLine: 請求 JSON，不含換行。
+	/// - Returns: 回應 JSON，不含換行。
+	/// - Throws: ``NymphTransportError``；因取消而關線時為 `CancellationError`。
+	public func exchangeClosingOnCancellation(_ requestLine: Data) async throws -> Data {
+		let path: String = socketPath
+		guard let cancellation: CancellationPipe = CancellationPipe() else {
+			throw NymphTransportError.connectFailed(path: path, detail: Self.errnoDetail())
+		}
+		return try await withTaskCancellationHandler {
+			try await withCheckedThrowingContinuation { continuation in
+				Self.queue.async {
+					continuation.resume(
+						with: Result { try Self.roundTrip(requestLine, socketPath: path, closingOn: cancellation) }
+					)
+				}
+			}
+		} onCancel: {
+			cancellation.signal()
+		}
+	}
+
+	// MARK: Internal
+
+	/// 叫醒停在等待裡的那條執行緒用的管線：取消時寫一個位元組，等的那一邊就讀得到。
+	///
+	/// 不從外面直接關掉 socket：關掉的同時另一條執行緒還停在上面，那個描述子的號碼隨即可能被別人
+	/// 重用。改成只叫醒，由持有連線的那一條自己關。
+	internal final class CancellationPipe: Sendable {
+
+		// MARK: Lifecycle
+
+		/// 開一條管線；開不出來時為 nil，原因在 `errno`。
+		internal init?() {
+			var ends: [Int32] = [-1, -1]
+			guard pipe(&ends) == 0 else { return nil }
+			self.readEnd = ends[0]
+			self.writeEnd = ends[1]
+		}
+
+		/// 兩端都關掉；等的那一邊與取消那一邊都放手之後才會走到這裡。
+		deinit {
+			close(readEnd)
+			close(writeEnd)
+		}
+
+		// MARK: Internal
+
+		/// 取消過了沒；不等。
+		internal var isSignaled: Bool {
+			var watched: pollfd = .init(fd: readEnd, events: Int16(POLLIN), revents: 0)
+			return poll(&watched, 1, 0) > 0
+		}
+
+		/// 取消之後就讀得到東西的那一端。
+		internal let readEnd: Int32
+
+		/// 記下取消，叫醒等的那一邊。
+		internal func signal() {
+			var byte: UInt8 = 1
+			_ = Darwin.write(writeEnd, &byte, 1)
+		}
+
+		// MARK: Private
+
+		/// 取消時寫進去的那一端。
+		private let writeEnd: Int32
+	}
+
+	/// 讀到第一個換行為止；回傳不含換行的那一段。
+	///
+	/// - Parameters:
+	///   - descriptor: 已經送出請求的那條連線。
+	///   - cancellation: 給了就在每次讀之前同時等它；取消先到時不再讀。
+	/// - Returns: 一行回應。
+	/// - Throws: ``NymphTransportError``；取消先到時為 `CancellationError`。
+	internal static func readLine(
+		from descriptor: Int32,
+		closingOn cancellation: CancellationPipe? = nil
+	) throws -> Data {
+		var accumulated: Data = .init()
+		var buffer: [UInt8] = .init(repeating: 0, count: readChunkSize)
+		while true {
+			if let cancellation { try waitUntilReadable(descriptor, closingOn: cancellation) }
+			let count: Int = buffer.withUnsafeMutableBytes { destination in
+				Darwin.read(descriptor, destination.baseAddress, destination.count)
+			}
+			guard count > 0 else { throw NymphTransportError.connectionClosed }
+			let chunk: ArraySlice<UInt8> = buffer[0 ..< count]
+			guard let index: Int = chunk.firstIndex(of: newline) else {
+				accumulated.append(contentsOf: chunk)
+				continue
+			}
+			accumulated.append(contentsOf: buffer[0 ..< index])
+			return accumulated
+		}
+	}
+
 	// MARK: Private
 
 	/// 覆寫 state 目錄的環境變數名，與對面同名。
@@ -83,13 +190,26 @@ public struct UnixSocketNymphTransport: NymphTransport {
 	)
 
 	/// 連線、寫請求、讀回應、關閉；全程阻塞，只在 ``queue`` 上跑。
-	private static func roundTrip(_ requestLine: Data, socketPath: String) throws -> Data {
+	///
+	/// - Parameters:
+	///   - requestLine: 請求 JSON，不含換行。
+	///   - socketPath: socket 檔的路徑。
+	///   - cancellation: 給了就在取消時提早關線；沒給就等到回應為止。
+	/// - Returns: 回應 JSON，不含換行。
+	/// - Throws: ``NymphTransportError``；因取消而提早結束時為 `CancellationError`。
+	private static func roundTrip(
+		_ requestLine: Data,
+		socketPath: String,
+		closingOn cancellation: CancellationPipe? = nil
+	) throws -> Data {
+		// 還沒連上就取消了：請求不送出去，對面也就沒有東西要收。
+		if let cancellation, cancellation.isSignaled { throw CancellationError() }
 		let descriptor: Int32 = try connect(to: socketPath)
 		defer { close(descriptor) }
 		var payload: Data = requestLine
 		payload.append(newline)
 		try writeAll(payload, to: descriptor)
-		return try readLine(from: descriptor)
+		return try readLine(from: descriptor, closingOn: cancellation)
 	}
 
 	/// 開一個 `AF_UNIX` socket 並連上指定路徑。
@@ -137,22 +257,27 @@ public struct UnixSocketNymphTransport: NymphTransport {
 		}
 	}
 
-	/// 讀到第一個換行為止；回傳不含換行的那一段。
-	private static func readLine(from descriptor: Int32) throws -> Data {
-		var accumulated: Data = .init()
-		var buffer: [UInt8] = .init(repeating: 0, count: readChunkSize)
+	/// 等到連線讀得到東西，或取消先到。
+	///
+	/// 對面關線也算讀得到：接下來那一次讀取會讀到結尾，由讀的那一邊收成 ``NymphTransportError/connectionClosed``。
+	///
+	/// - Parameters:
+	///   - descriptor: 等回應的那條連線。
+	///   - cancellation: 同時等的取消。
+	/// - Throws: 取消先到時為 `CancellationError`；等不下去時為 ``NymphTransportError/connectionClosed``。
+	private static func waitUntilReadable(_ descriptor: Int32, closingOn cancellation: CancellationPipe) throws {
+		var watched: [pollfd] = [
+			.init(fd: descriptor, events: Int16(POLLIN), revents: 0),
+			.init(fd: cancellation.readEnd, events: Int16(POLLIN), revents: 0)
+		]
 		while true {
-			let count: Int = buffer.withUnsafeMutableBytes { destination in
-				Darwin.read(descriptor, destination.baseAddress, destination.count)
-			}
-			guard count > 0 else { throw NymphTransportError.connectionClosed }
-			let chunk: ArraySlice<UInt8> = buffer[0 ..< count]
-			guard let index: Int = chunk.firstIndex(of: newline) else {
-				accumulated.append(contentsOf: chunk)
+			guard poll(&watched, nfds_t(watched.count), -1) >= 0 else {
+				guard errno == EINTR else { throw NymphTransportError.connectionClosed }
 				continue
 			}
-			accumulated.append(contentsOf: buffer[0 ..< index])
-			return accumulated
+			// 先看回應、再看取消：兩者同時到時丟掉回應，等於丟掉那台環境的識別碼。
+			if watched[0].revents != 0 { return }
+			if watched[1].revents != 0 { throw CancellationError() }
 		}
 	}
 
