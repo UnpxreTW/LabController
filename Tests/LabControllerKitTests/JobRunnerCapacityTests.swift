@@ -76,6 +76,43 @@ private final class JobRunnerCapacityTests {
 		#expect(try await backend.ps().isEmpty)
 	}
 
+	/// 對面回「網路未備妥」時也照等容量那條線走：隔一段再問，等到時間預算用完才收成環境層失敗。
+	///
+	/// 接的是真的 nymph 後端與預錄回應，而不是直接拋本側的錯：要釘住的是「這個錯誤碼一路走到
+	/// 重試」，只測其中一段時，兩段之間對不上的那種錯看不到。
+	@Test
+	private func `retries a spawn refused while the network is not ready until the budget runs out`() async throws {
+		let notReady: String = #"{"toolError":{"_0":{"code":"network_not_ready","message":"bridge not up"}}}"#
+		let transport: ScriptedNymphTransport = .init([notReady])
+		let backend: NymphExecutionBackend = .init(transport: transport, configuration: .init(os: .linux))
+		let plan: JobPlan = .init(
+			jobIdentifier: 1,
+			git: git,
+			steps: [.init(name: "script", script: ["swift build"])],
+			timeoutSeconds: 300
+		)
+		let waited: Mutex<[Duration]> = .init([])
+		let clock: SteppingClock = .init(step: 45)
+		let runner: JobRunner = .init(
+			backend: backend,
+			waitBeforeRetry: { interval in waited.withLock { $0.append(interval) } },
+			now: clock.now
+		)
+		let report: JobRunReport = await runner.run(plan, on: image)
+		#expect(report.outcome == .systemFailed)
+		#expect(report.failureReason == .runnerSystemFailure)
+		#expect(report.trace.contains("執行環境暫時沒有餘裕"))
+		#expect(report.trace.contains("等不到容量"))
+		// 開環境送了不只一次、而且每一次都是開環境，才看得出真的重試過；確切幾次跟著假時鐘被問的
+		// 次數走，釘死它等於把等待線的內部步驟也一起釘住。
+		let waits: [Duration] = waited.withLock { $0 }
+		#expect(!waits.isEmpty)
+		#expect(waits.allSatisfy { $0 == .seconds(15) })
+		let sent: [String] = transport.requests.withLock { $0 }.map { String(decoding: $0, as: UTF8.self) }
+		#expect(sent.count > 1)
+		#expect(sent.allSatisfy { $0.contains(#""spawn""#) })
+	}
+
 	/// 等容量的期間收到停止訊號、寬限也用完時就地放手：環境還沒開起來，看門線也還沒起來。
 	@Test
 	private func `stops waiting for capacity once the stop grace runs out`() async throws {
