@@ -178,6 +178,22 @@ private final class NymphExecutionBackendTests {
 		}
 	}
 
+	/// 網路未備妥就先回絕開機的那則收成「當下沒有餘裕」：等網路起來再送就開得起來，不該當成後端
+	/// 用不了而讓這件 job 當場判紅。
+	@Test
+	private func `treats a network that is not ready yet as capacity that may free up later`() async throws {
+		let notReady: String = #"{"toolError":{"_0":{"code":"network_not_ready","message":"bridge not up"}}}"#
+		let backend: NymphExecutionBackend = .init(
+			transport: ScriptedNymphTransport([notReady]),
+			configuration: configuration
+		)
+		await #expect(
+			throws: ExecutionBackendError.capacityUnavailable(detail: "network_not_ready：bridge not up")
+		) {
+			_ = try await backend.spawn(.init(image: .alias("x")))
+		}
+	}
+
 	/// 對面拒絕的那幾則（基底不存在、取碼失敗⋯）與「連不上」分開：重開一台有沒有用不一樣。
 	@Test
 	private func `separates a refused request from an unusable backend`() async throws {
