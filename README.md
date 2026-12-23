@@ -69,7 +69,7 @@ lab-controller run \
 
 `--backend broker` 時，開環境的請求改送到 `--broker-socket` 指定的席位代理，排隊等到一個席位才開機；其餘請求與 nymph 直連時相同。這件 job 最多排隊等它剩下的時間預算，扣掉 `--readiness-timeout` 與留給取碼和收尾的 60 秒；不足 1 秒時仍等 1 秒。
 
-時限內沒輪到席位（`seat_wait_timeout`）、記憶體不夠（`insufficient_memory`），都與 nymph 的 `admission_denied` 同樣當成「當下沒有餘裕」：隔 15 秒再問一次，等待吃的是這件 job 自己的時間預算，用完才收成環境層失敗。
+時限內沒輪到席位（`seat_wait_timeout`）、記憶體不夠（`insufficient_memory`）、網路未備妥（`network_not_ready`），都與 nymph 的 `admission_denied` 同樣當成「當下沒有餘裕」：隔 15 秒再問一次，等待吃的是這件 job 自己的時間預算，用完才收成環境層失敗。
 
 等環境的期間，停止寬限用完、站台取消了這件 job、或這件 job 的時間預算用完時，那條連線會立刻關掉：還在排隊的請求離隊，已經在開機的環境由席位代理在開好之後焚毀。這需要席位代理會在連線關掉時收拾，否則那台環境會留著、沒有人收。直連 nymph 時不關連線，行程還在就等環境開好再當場焚毀。
 
