@@ -236,10 +236,11 @@ public struct NymphExecutionBackend: ExecutionBackend {
 			}
 		}
 		switch error.code {
-		case "admission_denied", "seat_wait_timeout", "insufficient_memory":
+		case "admission_denied", "seat_wait_timeout", "insufficient_memory", "network_not_ready":
 			// 對面這則只表示「現在沒有餘裕」，而不是這個請求不成立：同一份規格晚一點再送多半
-			// 就開得起來，故與下面那幾則分開，呼叫端才有辦法等。後兩則只有經席位代理時才會
-			// 出現（時限內沒輪到席位、記憶體不夠），性質相同。
+			// 就開得起來，故與下面那幾則分開，呼叫端才有辦法等。中間兩則只有經席位代理時才會
+			// 出現（時限內沒輪到席位、記憶體不夠），性質相同。`network_not_ready` 是對面的網路
+			// 未備妥就先回絕開機：等網路起來再送就開得起來，與容量不足一樣是「晚一點再問」。
 			return .capacityUnavailable(detail: "\(error.code)：\(error.message)")
 		case "golden_not_found", "clone_failed", "engine_unavailable", "not_apple_silicon":
 			return .requestRejected(detail: "\(error.code)：\(error.message)")
