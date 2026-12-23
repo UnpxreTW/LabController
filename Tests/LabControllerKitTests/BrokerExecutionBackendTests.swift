@@ -80,10 +80,10 @@ private final class BrokerExecutionBackendTests {
 		#expect(wait(.greatestFiniteMagnitude) == .seconds(Int64.max))
 	}
 
-	/// 時限內沒輪到席位、記憶體不夠，都收成「當下沒有餘裕」；其餘代碼照原本的分流。
+	/// 時限內沒輪到席位、記憶體不夠、網路未備妥，都與 `admission_denied` 一樣收成「當下沒有餘裕」；其餘代碼照原本的分流。
 	@Test
 	private func `treats a seat wait timeout as capacity that may free up later`() async throws {
-		for code: String in ["seat_wait_timeout", "insufficient_memory", "admission_denied"] {
+		for code: String in ["seat_wait_timeout", "insufficient_memory", "admission_denied", "network_not_ready"] {
 			let transport: ScriptedNymphTransport = .init([#"{"toolError":{"_0":{"code":"\#(code)","message":"m"}}}"#])
 			let backend: BrokerExecutionBackend = .init(transport: transport, configuration: .init(os: .mac)) { fixedNow }
 			await #expect(throws: ExecutionBackendError.capacityUnavailable(detail: "\(code)：m")) {
