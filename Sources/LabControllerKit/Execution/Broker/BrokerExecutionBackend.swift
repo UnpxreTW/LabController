@@ -15,9 +15,10 @@ import Foundation
 /// 與 nymph 同形、回應也同形，這一型因此只換掉 `spawn` 送出去的那一行，其餘原樣交給裡面那一份
 /// ``NymphExecutionBackend``——兩邊對回應、錯誤碼與注入檔的處理不會各寫一份而慢慢分岔。
 ///
-/// **等席逾時與記憶體不夠都收成「當下沒有餘裕」**：`seat_wait_timeout` 與 `insufficient_memory`
-/// 都只表示這一刻開不起來、晚一點多半就開得起來，與 nymph 的 `admission_denied` 同一類，呼叫端
-/// 照既有的重問迴圈等下去（見 ``ExecutionBackendError/capacityUnavailable(detail:)``）。
+/// **等席逾時、記憶體不夠與網路未備妥都收成「當下沒有餘裕」**：`seat_wait_timeout`、
+/// `insufficient_memory` 與 `network_not_ready` 都只表示這一刻開不起來、晚一點多半就開得起來，
+/// 與 nymph 的 `admission_denied` 同一類，呼叫端照既有的重問迴圈等下去
+/// （見 ``ExecutionBackendError/capacityUnavailable(detail:)``）。
 public struct BrokerExecutionBackend: ExecutionBackend {
 
 	// MARK: Public
