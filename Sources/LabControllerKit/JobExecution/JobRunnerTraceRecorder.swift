@@ -84,6 +84,9 @@ extension JobRunner {
 			/// 分段標記的時間原點；還沒開始跑時為 nil。
 			internal var origin: Date?
 
+			/// 已經標過的每一段，依發生順序。
+			internal var stages: [JobStageTiming] = []
+
 			/// 分段時間表關了沒；收攏之後就不再收新的段。
 			internal var closed: Bool = false
 		}
@@ -100,6 +103,14 @@ extension JobRunner {
 
 /// 抄本上的那張分段時間表：跟「寫一行 trace」是兩件事，分開擺才看得出哪些行是給機器讀的。
 extension JobRunner.TraceRecorder {
+
+	/// 到目前為止標過的每一段，依發生順序。
+	///
+	/// - Important: 要拿來當結果時，先 ``finish()`` 再取：收攏之後不再收新的段，取到的才與那份全文上
+	///   的時間表一致。
+	internal var stages: [JobStageTiming] {
+		state.withLock { $0.stages }
+	}
 
 	/// 寫下一段的標記；第一段同時把時間原點定在這一刻。
 	///
@@ -123,8 +134,10 @@ extension JobRunner.TraceRecorder {
 			guard !state.closed else { return }
 			let origin: Date = state.origin ?? instant
 			state.origin = origin
-			let elapsed: String = .init(format: "%.3f", instant.timeIntervalSince(origin))
-			let line: String = "[lab_controller] stage=\(stage) t=\(instant.formatted(.iso8601)) elapsed=\(elapsed)s"
+			let timing: JobStageTiming = .init(stage: stage, elapsed: instant.timeIntervalSince(origin))
+			state.stages.append(timing)
+			let line: String = "[lab_controller] stage=\(stage) t=\(instant.formatted(.iso8601)) "
+				+ "elapsed=\(timing.formattedElapsed)s"
 			release(state.stream.append(line + "\n"), into: &state)
 		}
 	}

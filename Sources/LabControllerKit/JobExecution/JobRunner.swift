@@ -267,7 +267,7 @@ public struct JobRunner: Sendable {
 			// 「紀錄斷在半路」。
 			trace.mark("finish", at: now())
 			return .init(outcome: .systemFailed, failureReason: .runnerSystemFailure, trace: trace.finish(),
-			             warnings: plan.warnings)
+			             warnings: plan.warnings, stages: trace.stages)
 		}
 		// 收拾失敗不改寫結果，但也不吞掉：留下來的環境仍在 `ps()` 上看得到，回收孤兒本來就是後端
 		// 那一側的事（見 `ExecutionBackend.withGuest` 的說明）。
@@ -281,7 +281,8 @@ public struct JobRunner: Sendable {
 			"""
 		)
 		return .init(outcome: report.outcome, failureReason: report.failureReason, exitCode: report.exitCode,
-		             trace: trace.finish(), warnings: report.warnings, artifacts: report.artifacts)
+		             trace: trace.finish(), warnings: report.warnings, artifacts: report.artifacts,
+		             stages: report.stages)
 	}
 
 	/// 等一輪，並把等待的來龍去脈寫進 trace；回報要不要再開一次環境。
@@ -578,7 +579,7 @@ public struct JobRunner: Sendable {
 	) -> JobRunReport {
 		trace.mark("finish", at: now())
 		return .init(outcome: outcome, failureReason: reason, exitCode: exitCode, trace: trace.finish(),
-		             warnings: plan.warnings)
+		             warnings: plan.warnings, stages: trace.stages)
 	}
 
 	/// 跑一份腳本的完整命令。

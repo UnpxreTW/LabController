@@ -81,16 +81,6 @@ private final class ScriptedPollTransport: HTTPTransport, Sendable {
 
 }
 
-/// 站台指派一件 job 的回應；全為合成值。
-private let assignedJob: HTTPResponse = .init(
-	statusCode: 201,
-	body: .init(#"""
-		{"id":7,"token":"synthetic-job-token",
-		 "steps":[{"name":"script","script":["swift build"],"allow_failure":false}],
-		 "git_info":{"repo_url":"https://example.invalid/g/a.git","ref":"main","sha":"deadbeef"}}
-		"""#.utf8)
-)
-
 /// 站台指派一件本 executor 收不下的 job（宣告要在容器裡跑）。
 private let containerJob: HTTPResponse = .init(
 	statusCode: 201,
