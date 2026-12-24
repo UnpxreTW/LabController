@@ -77,6 +77,12 @@ lab-controller run \
 
 紀錄逐行寫到 stderr，一次一行——行程在緩衝區還沒送出去之前就被殺掉時，紀錄檔才留得下東西。門檻先看 `--log-level`，再看 `LOG_LEVEL`，兩者都沒有才是 `info`。`--log-level` 給了不是層級的值會跟其他旗標一樣被拒收；`LOG_LEVEL` 給了不是層級的值則提醒一次之後落回 `info`，環境變數打錯字不會讓命令起不來。
 
+每跑完一件 job、結果也送回站台之後寫一行，尾端的 `stageElapsed` 是各段開始時離起點（檔案樹鋪好的那一刻）的秒數，與 job 頁面上 `[lab_controller] stage=` 那幾行的 `elapsed` 相同；一段花了多久，拿下一段的值減去它的值。`workspace` 那一段是等環境開起來的時間，`guest` 從環境開好起算；最後的 `finish` 是到步驟與產物收集結束為止的長度，正常跑完時不含焚毀環境、上傳產物與回寫：
+
+```text
+job 7 outcome=completed acceptance=written traceComplete=true stageElapsed=workspace:0.000,guest:41.207,checkout:41.207,step[0]:43.518,finish:98.004
+```
+
 ## 常駐在服務管理器底下
 
 收到停止訊號時，已經在跑的那件 job 有 `--stop-grace` 秒可以自己跑完。寬限用完就焚毀它的環境、把這件 job 回報成環境層失敗——站台讀到的是可重試，會把它交給另一台 runner，而不是讓它一路跑到站台自己判它死掉。

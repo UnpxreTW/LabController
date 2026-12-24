@@ -24,6 +24,16 @@ internal let syntheticReportTarget: JobReportTarget = .init(
 	token: "synthetic-job-token"
 )
 
+/// 站台指派一件 job 的回應；全為合成值。
+internal let assignedJob: HTTPResponse = .init(
+	statusCode: 201,
+	body: .init(#"""
+		{"id":7,"token":"synthetic-job-token",
+		 "steps":[{"name":"script","script":["swift build"],"allow_failure":false}],
+		 "git_info":{"repo_url":"https://example.invalid/g/a.git","ref":"main","sha":"deadbeef"}}
+		"""#.utf8)
+)
+
 /// 從請求本體解出 JSON 物件；解不出即測試失敗。
 ///
 /// - Parameter request: 送出的請求。

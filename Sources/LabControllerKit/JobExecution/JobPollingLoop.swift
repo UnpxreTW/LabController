@@ -243,7 +243,8 @@ public struct JobPollingLoop: Sendable {
 			let delivery: JobReportDelivery = try await deliver(report, to: target, of: job.id)
 			return .init(
 				disposition: .handled(jobIdentifier: job.id, outcome: report.outcome, delivery: delivery),
-				cursor: result.lastUpdate
+				cursor: result.lastUpdate,
+				stages: report.stages
 			)
 		}
 	}
@@ -315,7 +316,7 @@ public struct JobPollingLoop: Sendable {
 				continue
 			}
 			currentCursor = cycle.cursor
-			logger.info("\(Self.summary(of: cycle.disposition))")
+			logger.log(level: .info, "\(Self.summary(of: cycle))")
 			if stopAfterFirstJob, cycle.didHandleJob { return }
 			// 這一輪沒有工作：退開再敲。站台 hold 住時這段等待只是把下一次敲門往後挪一點，
 			// 站台沒 hold 時它就是唯一擋住緊迴圈的東西——退避留在迴圈這一層，`poll(cursor:logger:)`
@@ -397,6 +398,28 @@ public struct JobPollingLoop: Sendable {
 		return await uploader.upload(report.artifacts, to: target, masker: masker).applied(to: report)
 	}
 
+	/// 把一輪的處置寫成一行紀錄。
+	///
+	/// 跑過 job 的那一行尾端帶分段時間表：`stageElapsed=<段名>:<秒>,<段名>:<秒>…`，數字與 trace 上
+	/// 各段的 `elapsed` 相同。整張表不含空白，這一行因此仍以空白切得開欄位；一段都沒有時整欄不寫。
+	///
+	/// - Parameter cycle: 這一輪的結果。
+	/// - Returns: 一行紀錄；不含任何 payload 衍生字串。
+	internal static func summary(of cycle: JobCycle) -> String {
+		switch cycle.disposition {
+		case .idle:
+			return "no job available"
+		case let .handled(identifier, outcome, delivery):
+			let line: String = "job \(identifier) outcome=\(outcome.rawValue) "
+				+ "acceptance=\(delivery.acceptance.rawValue) traceComplete=\(delivery.traceIsComplete)"
+			guard !cycle.stages.isEmpty else { return line }
+			let stages: String = cycle.stages.map { "\($0.stage):\($0.formattedElapsed)" }.joined(separator: ",")
+			return "\(line) stageElapsed=\(stages)"
+		case let .refused(identifier, delivery):
+			return "job \(identifier) refused acceptance=\(delivery.acceptance.rawValue)"
+		}
+	}
+
 	// MARK: Private
 
 	/// 把一次拒收轉成要回寫給站台的那份結果。
@@ -409,22 +432,6 @@ public struct JobPollingLoop: Sendable {
 	/// - Returns: 帶著拒收理由的結果；trace 已過遮蔽。
 	private static func report(of rejection: JobAdmission.Rejection) -> JobRunReport {
 		.init(outcome: .jobFailed, failureReason: rejection.failureReason, trace: rejection.traceMessage)
-	}
-
-	/// 把一輪的處置寫成一行紀錄。
-	///
-	/// - Parameter disposition: 這一輪的處置。
-	/// - Returns: 一行紀錄；不含任何 payload 衍生字串。
-	private static func summary(of disposition: JobCycle.Disposition) -> String {
-		switch disposition {
-		case .idle:
-			"no job available"
-		case let .handled(identifier, outcome, delivery):
-			"job \(identifier) outcome=\(outcome.rawValue) acceptance=\(delivery.acceptance.rawValue) "
-				+ "traceComplete=\(delivery.traceIsComplete)"
-		case let .refused(identifier, delivery):
-			"job \(identifier) refused acceptance=\(delivery.acceptance.rawValue)"
-		}
 	}
 
 	/// 兩輪之間退避時等待的方式；測試注入不真的睡的版本。
