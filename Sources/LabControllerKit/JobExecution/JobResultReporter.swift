@@ -37,15 +37,15 @@ public struct JobResultReporter: Sendable {
 	/// - Parameters:
 	///   - client: 協議層 client。
 	///   - configuration: 本機設定。
-	///   - wait: 等待的方式；預設為真的睡指定秒數。
+	///   - wait: 等待的方式；不給即真的睡指定秒數。
 	public init(
 		client: JobRequestClient = .init(),
 		configuration: JobReportingConfiguration = .init(),
-		wait: @escaping @Sendable (TimeInterval) async throws -> Void = Self.sleep
+		wait: (@Sendable (TimeInterval) async throws -> Void)? = nil
 	) {
 		self.client = client
 		self.configuration = configuration
-		self.wait = wait
+		self.wait = wait ?? Self.sleep
 	}
 
 	/// 把一份結果回報給站台：先送 log、再寫終態。
