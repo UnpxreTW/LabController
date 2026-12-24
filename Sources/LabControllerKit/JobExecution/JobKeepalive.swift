@@ -96,17 +96,17 @@ public struct JobKeepalive: Sendable {
 	///   - target: 回報座標。
 	///   - interval: 回報間隔（秒）；大於 ``maximumInterval`` 時以上限計，小於一秒時以一秒計——
 	///     間隔為零等於對站台打一串緊迴圈。
-	///   - wait: 兩次回報之間等待的方式；預設真的睡指定秒數，被取消時立刻回來。
+	///   - wait: 兩次回報之間等待的方式；不給即真的睡指定秒數，被取消時立刻回來。
 	public init(
 		client: JobRequestClient,
 		target: JobReportTarget,
 		interval: TimeInterval = JobKeepalive.defaultInterval,
-		wait: @escaping @Sendable (TimeInterval) async -> Void = JobPollingLoop.sleep
+		wait: (@Sendable (TimeInterval) async -> Void)? = nil
 	) {
 		self.client = client
 		self.target = target
 		self.interval = min(max(interval, 1), Self.maximumInterval)
-		self.wait = wait
+		self.wait = wait ?? JobPollingLoop.sleep
 	}
 
 	// MARK: Private

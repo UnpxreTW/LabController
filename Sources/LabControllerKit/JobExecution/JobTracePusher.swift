@@ -149,13 +149,13 @@ public struct JobTracePusher: Sendable {
 	///   - interval: 推送間隔（秒）；大於 ``maximumInterval`` 時以上限計，小於一秒時以一秒計，不是有限值時
 	///     以 ``defaultInterval`` 計。
 	///   - chunkBytes: 單次推送的上限；小於一時以一計。
-	///   - wait: 兩次推送之間等待的方式；預設真的睡指定秒數，被取消時立刻回來。
+	///   - wait: 兩次推送之間等待的方式；不給即真的睡指定秒數，被取消時立刻回來。
 	public init(
 		client: JobRequestClient,
 		target: JobReportTarget,
 		interval: TimeInterval = JobTracePusher.defaultInterval,
 		chunkBytes: Int = JobTracePusher.defaultChunkBytes,
-		wait: @escaping @Sendable (TimeInterval) async -> Void = JobPollingLoop.sleep
+		wait: (@Sendable (TimeInterval) async -> Void)? = nil
 	) {
 		self.client = client
 		self.target = target
@@ -163,7 +163,7 @@ public struct JobTracePusher: Sendable {
 		let requested: TimeInterval = interval.isFinite ? interval : Self.defaultInterval
 		self.interval = min(max(requested, 1), Self.maximumInterval)
 		self.chunkBytes = max(1, chunkBytes)
-		self.wait = wait
+		self.wait = wait ?? JobPollingLoop.sleep
 	}
 
 	// MARK: Private
