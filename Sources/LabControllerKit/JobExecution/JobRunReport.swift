@@ -48,6 +48,11 @@ public struct JobRunReport: Sendable, Equatable {
 	/// 那幾份仍在。
 	public let artifacts: [CollectedArtifact]
 
+	/// 分段時間表，依發生順序；與 trace 上的時間表逐段相同。
+	///
+	/// 一段都還沒開始就收掉的 job（例如檔案樹鋪不出來）為空。
+	public let stages: [JobStageTiming]
+
 	/// 逐欄建立。
 	public init(
 		outcome: JobOutcome,
@@ -55,7 +60,8 @@ public struct JobRunReport: Sendable, Equatable {
 		exitCode: Int32? = nil,
 		trace: String = "",
 		warnings: [UnsupportedJobFeature] = [],
-		artifacts: [CollectedArtifact] = []
+		artifacts: [CollectedArtifact] = [],
+		stages: [JobStageTiming] = []
 	) {
 		self.outcome = outcome
 		self.failureReason = failureReason
@@ -63,5 +69,6 @@ public struct JobRunReport: Sendable, Equatable {
 		self.trace = trace
 		self.warnings = warnings
 		self.artifacts = artifacts
+		self.stages = stages
 	}
 }

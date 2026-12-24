@@ -249,7 +249,8 @@ extension JobRunner {
 			exitCode: exitCode,
 			trace: trace.finish(),
 			warnings: plan.warnings,
-			artifacts: artifacts
+			artifacts: artifacts,
+			stages: trace.stages
 		)
 	}
 

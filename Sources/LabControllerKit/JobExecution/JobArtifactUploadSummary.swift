@@ -37,7 +37,8 @@ public struct JobArtifactUploadSummary: Sendable, Equatable {
 				exitCode: report.exitCode,
 				trace: trace,
 				warnings: report.warnings,
-				artifacts: report.artifacts
+				artifacts: report.artifacts,
+				stages: report.stages
 			)
 		}
 		return .init(
@@ -46,7 +47,8 @@ public struct JobArtifactUploadSummary: Sendable, Equatable {
 			exitCode: nil,
 			trace: trace,
 			warnings: report.warnings,
-			artifacts: report.artifacts
+			artifacts: report.artifacts,
+			stages: report.stages
 		)
 	}
 

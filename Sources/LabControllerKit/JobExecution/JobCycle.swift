@@ -31,14 +31,22 @@ public struct JobCycle: Sendable, Equatable {
 	/// 下一輪 `jobs/request` 要帶的游標；站台沒發新值時是沿用進來的那一個。
 	public let cursor: String?
 
+	/// 這一輪那件 job 的分段時間表，依發生順序；沒跑 job 的輪次（沒領到、拒收）為空。
+	///
+	/// 放在這裡而不是 ``Disposition/handled(jobIdentifier:outcome:delivery:)`` 的關聯值：加關聯值會讓
+	/// 既有拆解那個 case 的程式編不過。
+	public let stages: [JobStageTiming]
+
 	/// 逐欄建立。
 	///
 	/// - Parameters:
 	///   - disposition: 這一輪的處置。
 	///   - cursor: 下一輪要帶的游標。
-	public init(disposition: Disposition, cursor: String?) {
+	///   - stages: 這一輪那件 job 的分段時間表；預設為空。
+	public init(disposition: Disposition, cursor: String?, stages: [JobStageTiming] = []) {
 		self.disposition = disposition
 		self.cursor = cursor
+		self.stages = stages
 	}
 
 	/// 這一輪有沒有真的經手一件 job。
