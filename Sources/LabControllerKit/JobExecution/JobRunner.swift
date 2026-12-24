@@ -122,9 +122,8 @@ public struct JobRunner: Sendable {
 		configuration: JobRunnerConfiguration = .init(),
 		abortAfterStop: (@Sendable () async -> Void)? = nil,
 		abortWhenCanceled: (@Sendable () async -> Void)? = nil,
-		// try? 吞掉的只有取消：等待被中斷＝不必再等，往下那一圈自己會看時限，呼叫端不需要知道原因。
-		waitBeforeRetry: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-		waitUntilDeadline: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+		waitBeforeRetry: (@Sendable (Duration) async -> Void)? = nil,
+		waitUntilDeadline: (@Sendable (Duration) async -> Void)? = nil,
 		logger: Logger = .init(label: "lab-controller"),
 		now: @escaping @Sendable () -> Date = Date.init
 	) {
@@ -132,8 +131,9 @@ public struct JobRunner: Sendable {
 		self.configuration = configuration
 		self.abortAfterStop = abortAfterStop
 		self.abortWhenCanceled = abortWhenCanceled
-		self.waitBeforeRetry = waitBeforeRetry
-		self.waitUntilDeadline = waitUntilDeadline
+		// try? 吞掉的只有取消：等待被中斷＝不必再等，往下那一圈自己會看時限，呼叫端不需要知道原因。
+		self.waitBeforeRetry = waitBeforeRetry ?? { try? await Task.sleep(for: $0) }
+		self.waitUntilDeadline = waitUntilDeadline ?? { try? await Task.sleep(for: $0) }
 		self.logger = logger
 		self.now = now
 	}

@@ -80,11 +80,11 @@ public struct JobArtifactUploader: Sendable {
 	///   - logger: 紀錄出口；不給即取行程裝上的那一份。
 	public init(
 		client: JobRequestClient,
-		wait: @escaping @Sendable (TimeInterval) async -> Void = JobPollingLoop.sleep,
+		wait: (@Sendable (TimeInterval) async -> Void)? = nil,
 		logger: Logger = .init(label: "lab-controller")
 	) {
 		self.client = client
-		self.wait = wait
+		self.wait = wait ?? JobPollingLoop.sleep
 		self.logger = logger
 	}
 

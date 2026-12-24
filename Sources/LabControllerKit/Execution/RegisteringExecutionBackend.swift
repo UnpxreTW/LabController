@@ -75,15 +75,16 @@ public struct RegisteringExecutionBackend: ExecutionBackend {
 	///
 	/// - Parameters:
 	///   - attempts: 最多試幾輪；預設 1（只試一次）。
-	///   - waitBeforeRetry: 兩輪之間的等待；測試注入不真的睡的版本。
+	///   - waitBeforeRetry: 兩輪之間的等待；不給即真的等那麼久，測試注入不真的睡的版本。
 	///   - retryInterval: 兩輪之間隔多久。
 	/// - Returns: 這一次收了哪些、哪些沒收成。
 	public func reclaimOrphans(
 		attempts: Int = 1,
-		// `try?` 吞掉的只有取消：等待被中斷＝不必再等，下一輪自己會看清單還剩什麼。
-		waitBeforeRetry: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+		waitBeforeRetry: (@Sendable (Duration) async -> Void)? = nil,
 		retryInterval: Duration = Self.defaultRetryInterval
 	) async -> Reclamation {
+		// `try?` 吞掉的只有取消：等待被中斷＝不必再等，下一輪自己會看清單還剩什麼。
+		let waitBeforeRetry: @Sendable (Duration) async -> Void = waitBeforeRetry ?? { try? await Task.sleep(for: $0) }
 		let entries: [GuestRegistry.Entry]
 		do {
 			entries = try await registry.entries()
