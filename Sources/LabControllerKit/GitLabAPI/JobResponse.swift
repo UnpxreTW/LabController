@@ -6,16 +6,18 @@
 //
 //  SPDX-License-Identifier: Apache-2.0
 
+import Foundation
+
 /// `POST /api/v4/jobs/request` 回 201 時的 job 內容。
 ///
 /// 刻意寬鬆解碼：站台端還會回 `job_info`／`credentials`／`hooks` 等本片不消化的欄位，
 /// 解碼時一律忽略（未知欄位不致失敗）。
 ///
-/// **不消化 ≠ 可以不看**：`image`／`services`／`artifacts`／`cache`／`dependencies`
-/// 五個欄位雖然沒有對應實作，仍必須解出「有沒有宣告」——CI 檔要求了而 runner 默默不做，
+/// **不消化 ≠ 可以不看**：`run`／`image`／`services`／`artifacts`／`cache`／`dependencies`
+/// 六個欄位雖然沒有對應實作，仍必須解出「有沒有宣告」——CI 檔要求了而 runner 默默不做，
 /// job 會綠得毫無破綻。判定收不收在 `JobAdmission`，本型別只負責把宣告如實帶出來。
 /// 其中 `artifacts` 逐項解成 ``JobArtifact``（上傳時要用到每一項的路徑、條件與格式），
-/// `services` 與 `cache` 仍只數筆數。
+/// `run`、`services` 與 `cache` 仍只數筆數。
 ///
 /// **解碼的硬不變式：除了 `id` 與 `token`，沒有任何欄位可以害整包解不出來。** 整包解碼
 /// 失敗在呼叫端等同「這個 job 從未存在」——站台早已把它標成 running，卻永遠收不到任何
@@ -68,6 +70,14 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 	/// 本 job 的全部上游；**含沒有產物者**，判有無產物走 `carriesArtifacts`。
 	public let dependencies: [JobDependency]
 
+	/// CI 檔以 `run` 關鍵字宣告的步驟數量；沒宣告、為 null、空字串或空清單時為 0。
+	///
+	/// 形狀讀不懂時也是 0，但**必定同時出現在 `unreadableFields`**。
+	///
+	/// 宣告了 `run` 的 job，站台不送 `steps`：只看 `steps` 的話，它看起來就是一件沒有步驟、
+	/// 什麼都不必跑的 job。
+	public let runStepCount: Int
+
 	/// payload 裡有、但形狀不是本片認得的欄位名（站台端原始鍵名）。
 	///
 	/// **非空 ≠ 沒宣告**：這代表協議已經漂移（例如 `cache` 由陣列改成物件），該欄位到底
@@ -93,6 +103,7 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 		artifacts: [JobArtifact] = [],
 		cacheCount: Int = 0,
 		dependencies: [JobDependency] = [],
+		runStepCount: Int = 0,
 		unreadableFields: [String] = []
 	) {
 		self.id = id
@@ -106,6 +117,7 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 		self.artifacts = artifacts
 		self.cacheCount = cacheCount
 		self.dependencies = dependencies
+		self.runStepCount = runStepCount
 		self.unreadableFields = unreadableFields
 	}
 
@@ -132,6 +144,7 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 				"artifacts": artifacts.count,
 				"cacheCount": cacheCount,
 				"dependencies": dependencies.count,
+				"runStepCount": runStepCount,
 				"unreadableFields": unreadableFields,
 			],
 			displayStyle: .struct
@@ -159,6 +172,7 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 			forKey: .dependencies,
 			into: &unreadable
 		) ?? []
+		self.runStepCount = Self.runStepCount(in: container, into: &unreadable)
 		// `when` 對映不到不是「少一個小欄位」：回落值會讓步驟跑在錯的結果分支上，與形狀
 		// 漂移同級，因此走同一條通道擋下。一個 job 只記一次，別讓 100 個步驟刷出 100 行。
 		if self.steps.contains(where: { $0.unrecognisedRunCondition != nil }) {
@@ -277,6 +291,30 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 		return count
 	}
 
+	/// 數出 `run` 宣告了幾個步驟，不解每一步的內容。
+	///
+	/// 站台把整份步驟清單先編成 JSON、再當成**字串**送出，所以要多解一層。字串是空的、或裡面是
+	/// null 或空清單，都算沒宣告；字串解不成清單則記進 `unreadable`。
+	///
+	/// 不是字串時照一般陣列欄位數筆數：null 算 0 筆，不是陣列則記進 `unreadable`。
+	private static func runStepCount(
+		in container: KeyedDecodingContainer<CodingKeys>,
+		into unreadable: inout [String]
+	) -> Int {
+		// 不是字串不算錯：交給 `count` 分辨是沒宣告、陣列、還是形狀讀不懂。
+		guard let encoded: String = try? container.decode(String.self, forKey: .run) else {
+			return count(in: container, forKey: .run, into: &unreadable)
+		}
+		guard !encoded.allSatisfy(\.isWhitespace) else { return 0 }
+		do {
+			let steps: [RunStep]? = try JSONDecoder().decode([RunStep]?.self, from: Data(encoded.utf8))
+			return steps?.count ?? 0
+		} catch {
+			unreadable.append(CodingKeys.run.stringValue)
+			return 0
+		}
+	}
+
 	/// 取出 `image.name`；job 未指定 image 時站台把該欄位送成 null。
 	///
 	/// **`image` 物件讀得懂就一定回非 nil**：名稱缺席或為空時回空字串，讓收件判定仍看得到
@@ -345,6 +383,13 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 		}
 	}
 
+	/// `run` 清單裡的一步；只用來數筆數，任何形狀都解得過。
+	private struct RunStep: Decodable {
+
+		/// 不讀任何內容。
+		internal init(from _: any Decoder) {}
+	}
+
 	/// `image` 物件內本片唯一會讀的欄位。
 	private enum ImageCodingKeys: String, CodingKey {
 		case name
@@ -363,5 +408,6 @@ public struct JobResponse: Decodable, Sendable, Equatable,
 		case artifacts
 		case cache
 		case dependencies
+		case run
 	}
 }
