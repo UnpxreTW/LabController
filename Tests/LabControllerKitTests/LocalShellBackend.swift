@@ -41,13 +41,18 @@ internal final class LocalShellBackend: ExecutionBackend {
 		let standardError: Pipe = .init()
 		process.standardOutput = standardOutput
 		process.standardError = standardError
+		// 不用 `waitUntilExit()`：它以物件位址比對「由目前的執行緒啟動」的清單，而行程結束後不會從清單
+		// 移除。新的 `Process` 剛好用到舊的位址、`await` 之後又換到舊的那條執行緒時，它會一直等一則
+		// 不會送到的通知。`terminationHandler` 不看那份清單；要在啟動之前裝好，才不會漏接。
+		let exited: TestGate = .init()
+		process.terminationHandler = { _ in exited.open() }
 		try process.run()
 		// 兩道輸出並行讀完再等：任一道塞滿管線時，行程會停在寫入那一步、永遠等不到它結束。
 		let errorReader: FileHandle = standardError.fileHandleForReading
 		let errorReading: Task<Data, Never> = .detached { errorReader.readDataToEndOfFile() }
 		let output: Data = standardOutput.fileHandleForReading.readDataToEndOfFile()
 		let error: Data = await errorReading.value
-		process.waitUntilExit()
+		await exited.wait()
 		return .init(command: command, exitCode: process.terminationStatus, standardOutput: output, standardError: error)
 	}
 
