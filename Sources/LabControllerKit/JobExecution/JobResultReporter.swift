@@ -18,9 +18,8 @@ import Foundation
 /// 它佔著併發額度、使用者看到的也是假的「執行中」。所以 log 送不完不會擋住終態——只有站台
 /// 明說「這件 job 已經不在跑了」時才整個停手，因為那時再寫什麼都寫不進去。
 ///
-/// **這一片只做跑完之後的回報**。執行途中就把 log 逐段推上去（真正的即時 trace）、安靜的
-/// job 靠 keepalive 撈取消、以及領 job 那條 long-poll 迴圈，都不在這裡——它們各自需要一條
-/// 與執行並行的線，而那條線該由誰持有是後續切片的事。這裡不先擺一個做不到的形狀。
+/// **這裡只做跑完之後的回報**。執行途中把 log 逐段推上去的是 ``JobTracePusher``。站台已經收到
+/// 一部分時，呼叫端可以把站台確認過的位移交進來，這裡就從那個位置往後接；沒給位移時從頭送。
 public struct JobResultReporter: Sendable {
 
 	/// 協議層 client。
@@ -53,27 +52,40 @@ public struct JobResultReporter: Sendable {
 	/// - Parameters:
 	///   - report: 跑完的結果；其 trace 已經遮蔽過。
 	///   - target: 要回報到哪裡。
+	///   - confirmedOffset: 站台已經確認收到的 trace 位移，以 UTF-8 byte 計；trace 從這裡往後送，
+	///     預設從頭送。等於整份 trace 的 byte 數時不送 trace、直接寫終態。小於站台實際收到的量時，
+	///     由站台在 416 裡指回正確的位置。落在 trace 範圍之外的值沒有對應的內容可送，改從頭送；
+	///     站台已有內容時，同樣由它指回位置。
 	/// - Returns: 站台收下的方式，以及 log 有沒有送完。
 	/// - Throws: 連線層的錯（`GitLabAPIError` 或傳輸層自己的錯）。站台回的 403／416／202
 	///   都不算錯，它們是協議的一部分、由回傳值表達。
-	public func report(_ report: JobRunReport, to target: JobReportTarget) async throws -> JobReportDelivery {
-		let trace: TraceDelivery = try await sendTrace(report.trace, to: target)
+	public func report(
+		_ report: JobRunReport,
+		to target: JobReportTarget,
+		resumingFrom confirmedOffset: Int = 0
+	) async throws -> JobReportDelivery {
+		let trace: TraceDelivery = try await sendTrace(report.trace, to: target, resumingFrom: confirmedOffset)
 		guard trace != .aborted else {
 			return .init(acceptance: .aborted, traceIsComplete: false, updateAttempts: 0)
 		}
 		return try await writeTerminalState(of: report, to: target, traceIsComplete: trace == .sent)
 	}
 
-	/// 把整份 log 分段附到 job 上。
+	/// 把 log 從指定的位移起分段附到 job 上。
 	///
 	/// - Parameters:
 	///   - trace: 已遮蔽的完整 log。
 	///   - target: 回寫座標。
+	///   - confirmedOffset: 起始位移，以 UTF-8 byte 計；不在 `0 ... trace 的 byte 數` 之內時從頭送。
 	/// - Returns: 送完、送不完、或站台叫停。
-	private func sendTrace(_ trace: String, to target: JobReportTarget) async throws -> TraceDelivery {
+	private func sendTrace(
+		_ trace: String,
+		to target: JobReportTarget,
+		resumingFrom confirmedOffset: Int
+	) async throws -> TraceDelivery {
 		let content: Data = .init(trace.utf8)
 		guard !content.isEmpty else { return .sent }
-		var offset: Int = 0
+		var offset: Int = (0 ... content.count).contains(confirmedOffset) ? confirmedOffset : 0
 		var resyncs: Int = 0
 		while offset < content.count {
 			let end: Int = min(offset + configuration.traceChunkBytes, content.count)
