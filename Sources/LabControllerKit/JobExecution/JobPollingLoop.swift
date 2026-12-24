@@ -335,12 +335,12 @@ public struct JobPollingLoop: Sendable {
 	///   - uploader: 送產物用的上傳器；預設為 ``defaultUploader``。正式路徑給一支以
 	///     ``URLSessionTransport/init(artifactUploadResourceTimeout:)`` 建的，行程內只建一次。
 	///   - configuration: 迴圈設定。
-	///   - wait: 兩輪之間退避時等待的方式；預設真的睡指定秒數。
-	///   - resendWait: 回寫重送前等待的方式；預設真的睡指定秒數。
-	///   - requestScope: 領件那一段跑在什麼範圍裡；預設直接跑、打不斷。
+	///   - wait: 兩輪之間退避時等待的方式；不給即真的睡指定秒數。
+	///   - resendWait: 回寫重送前等待的方式；不給即真的睡指定秒數。
+	///   - requestScope: 領件那一段跑在什麼範圍裡；不給即直接跑、打不斷。
 	///   - abortRunningJob: 收到停止訊號、寬限也用完時才回來的等待；預設不給，執行中的 job 跑
 	///     多久就等多久。
-	///   - keepaliveWait: 跑 job 期間兩次回報之間等待的方式；預設真的睡指定秒數。不吃喊停：喊停
+	///   - keepaliveWait: 跑 job 期間兩次回報之間等待的方式；不給即真的睡指定秒數。不吃喊停：喊停
 	///     之後那段寬限裡 job 仍在跑，站台端照樣要看得到它。
 	public init(
 		client: JobRequestClient = .init(),
@@ -348,24 +348,24 @@ public struct JobPollingLoop: Sendable {
 		reporter: JobResultReporter = .init(),
 		uploader: JobArtifactUploader = JobPollingLoop.defaultUploader,
 		configuration: Configuration,
-		wait: @escaping @Sendable (TimeInterval) async -> Void = JobPollingLoop.sleep,
-		resendWait: @escaping @Sendable (TimeInterval) async -> Void = JobPollingLoop.sleep,
-		requestScope: @escaping @Sendable (
+		wait: (@Sendable (TimeInterval) async -> Void)? = nil,
+		resendWait: (@Sendable (TimeInterval) async -> Void)? = nil,
+		requestScope: (@Sendable (
 			@escaping @Sendable () async throws -> JobRequestResult
-		) async throws -> JobRequestResult = JobPollingLoop.requestDirectly,
+		) async throws -> JobRequestResult)? = nil,
 		abortRunningJob: (@Sendable () async -> Void)? = nil,
-		keepaliveWait: @escaping @Sendable (TimeInterval) async -> Void = JobPollingLoop.sleep
+		keepaliveWait: (@Sendable (TimeInterval) async -> Void)? = nil
 	) {
 		self.client = client
 		self.backend = backend
 		self.reporter = reporter
 		self.uploader = uploader
 		self.configuration = configuration
-		self.wait = wait
-		self.resendWait = resendWait
-		self.requestScope = requestScope
+		self.wait = wait ?? JobPollingLoop.sleep
+		self.resendWait = resendWait ?? JobPollingLoop.sleep
+		self.requestScope = requestScope ?? JobPollingLoop.requestDirectly
 		self.abortRunningJob = abortRunningJob
-		self.keepaliveWait = keepaliveWait
+		self.keepaliveWait = keepaliveWait ?? JobPollingLoop.sleep
 	}
 
 	// MARK: Internal
