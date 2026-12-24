@@ -140,6 +140,10 @@ public enum JobAdmission: Sendable, Equatable {
 		   job.steps.contains(where: { $0.unrecognisedRunCondition != nil }) {
 			features.append(.unreadablePayloadField(name: "steps[].when"))
 		}
+		// 宣告了 `run` 的 job 不帶 `steps`：照收會一個步驟都不跑就回報成功。
+		if job.runStepCount > 0 {
+			features.append(.runKeyword(stepCount: job.runStepCount))
+		}
 		// 判準是「CI 檔有沒有要求 image」而非「名字寫了沒」——送了 image 物件卻沒帶名字，
 		// 要求仍然成立，當沒看到就會讓一個要容器的 job 在裸環境跑完回綠。
 		if let imageName: String = job.imageName {

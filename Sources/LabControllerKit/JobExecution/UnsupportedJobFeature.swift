@@ -13,6 +13,9 @@
 /// 的是「綠了但產物沒存」，下游拿著空手的成功狀態往下走，錯誤要到很後面才浮出來。
 public enum UnsupportedJobFeature: Sendable, Equatable {
 
+	/// CI 檔以 `run` 關鍵字宣告步驟，而不是 `script`。
+	case runKeyword(stepCount: Int)
+
 	/// CI 檔指定了 container image。
 	case image(name: String)
 
@@ -57,7 +60,7 @@ public enum UnsupportedJobFeature: Sendable, Equatable {
 		switch self {
 		case .cache, .unmaskedShortValues:
 			return .warning
-		case .image, .services, .artifact, .dependencyArtifacts, .unreadablePayloadField:
+		case .runKeyword, .image, .services, .artifact, .dependencyArtifacts, .unreadablePayloadField:
 			return .fatal
 		}
 	}
@@ -68,6 +71,8 @@ public enum UnsupportedJobFeature: Sendable, Equatable {
 	/// 翻 CI 檔猜是哪一行害的。
 	public var traceMessage: String {
 		switch self {
+		case let .runKeyword(stepCount):
+			return "executor 不支援 run：CI 檔以 `run` 關鍵字宣告了 \(stepCount) 個步驟，本 job 不執行；請改用 `script`。"
 		case let .image(name):
 			// 站台送了 image 物件卻沒帶名字時，名字是空的、但「要求了容器」這件事仍然成立。
 			let shown: String = name.isEmpty ? "未具名" : name
