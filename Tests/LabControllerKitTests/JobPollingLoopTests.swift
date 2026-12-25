@@ -463,7 +463,10 @@ private final class JobPollingLoopStopTests {
 			reporter: .init(client: .init(transport: transport), wait: { _ in }),
 			configuration: pollingLoopConfiguration,
 			wait: { seconds in await signal.wait(seconds) },
-			resendWait: { seconds in resendWaits.withLock { $0.append(seconds) } }
+			resendWait: { seconds in resendWaits.withLock { $0.append(seconds) } },
+			// 回應是照順序排好的：跑的期間不推 log，免得吃掉排給回寫的那一個。
+			// `try?`：睡眠只會因收線的取消而中斷，醒來就結束。
+			traceWait: { _ in try? await Task.sleep(for: .seconds(3600)) }
 		)
 		signal.stop()
 		let cycle: JobCycle = try await loop.poll(cursor: nil)
@@ -578,7 +581,10 @@ private final class JobPollingLoopStopTests {
 			reporter: .init(client: .init(transport: transport), wait: { _ in }),
 			configuration: pollingLoopConfiguration,
 			// 第一次回報落在命令送進環境之後，後面幾輪不會再到——取消一到這一支就收手。
-			keepaliveWait: { _ in await backend.untilFirstCommand() }
+			keepaliveWait: { _ in await backend.untilFirstCommand() },
+			// 下面要看緊接在領件之後的那一次請求：跑的期間不推 log，免得它排到回報前面。
+			// `try?`：睡眠只會因收線的取消而中斷，醒來就結束。
+			traceWait: { _ in try? await Task.sleep(for: .seconds(3600)) }
 		)
 		let cycle: JobCycle = try await loop.poll(cursor: nil)
 		guard case let .handled(jobIdentifier, outcome, delivery) = cycle.disposition else {
