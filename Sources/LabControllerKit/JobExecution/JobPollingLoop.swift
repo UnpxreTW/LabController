@@ -188,7 +188,7 @@ public struct JobPollingLoop: Sendable {
 	/// - Returns: 這一輪的處置與下一輪要帶的游標。
 	/// - Throws: 領件的連線層錯誤原樣拋出；回寫送不出去時拋 ``JobDeliveryFailure``（已重送過
 	///   一次），兩者分開才知道那件 job 有沒有被經手。**跑 job 本身不會拋**——跑不成也是一份
-	///   結果，照樣回寫給站台（見 ``JobRunner/run(_:on:)``）。
+	///   結果，照樣回寫給站台（見 ``JobRunner/run(_:on:streaming:)``）。
 	public func poll(cursor: String?, logger: Logger = .init(label: "lab-controller")) async throws -> JobCycle {
 		// 只有領件這一段包在可取消的範圍裡：跑 job 與回寫都在後面，那兩段被取消等於把一件
 		// 已經經手的 job 丟掉，站台端會看到它一路掛到自己判死。
@@ -214,13 +214,9 @@ public struct JobPollingLoop: Sendable {
 			// 焚毀環境。回報在 job 跑完、回寫之前收掉並等它真的停下：晚到的一次「還在跑」與終態
 			// 交錯送上去，站台端看到的順序就不保證了。
 			let cancellation: StopSignal = .init()
-			let keepalive: JobKeepalive = .init(
-				client: client,
-				target: target,
-				interval: configuration.keepaliveInterval,
-				wait: keepaliveWait
-			)
-			let keeping: Task<Void, Never> = .init { await keepalive.run(signaling: cancellation, logger: logger) }
+			let keeping: Task<Void, Never> = keepAlive(target, signaling: cancellation, logger: logger)
+			let live: JobLiveTrace = .init()
+			let pushing: Task<Int, Never> = pushTrace(from: live, to: target, signaling: cancellation, logger: logger)
 			let runner: JobRunner = .init(
 				backend: backend,
 				configuration: configuration.runner,
@@ -228,7 +224,7 @@ public struct JobPollingLoop: Sendable {
 				abortWhenCanceled: { await cancellation.untilStopped() },
 				logger: logger
 			)
-			let finished: JobRunReport = await runner.run(plan, on: configuration.image)
+			let finished: JobRunReport = await runner.run(plan, on: configuration.image, streaming: live)
 			// 產物在回報收掉之前送：一份大的產物要送很久，這段期間站台端仍要看得到這件 job 還在跑，
 			// 而站台若在途中取消了它，也要靠回報那一支才看得到。
 			let report: JobRunReport = await Self.uploadingArtifacts(
@@ -238,9 +234,12 @@ public struct JobPollingLoop: Sendable {
 				masker: plan.masker,
 				canceled: cancellation.isStopped
 			)
+			// 推送線也要先停下才回寫：兩邊同時附 log，位移會互相踩到。
 			keeping.cancel()
+			pushing.cancel()
 			await keeping.value
-			let delivery: JobReportDelivery = try await deliver(report, to: target, of: job.id)
+			let confirmedOffset: Int = await pushing.value
+			let delivery: JobReportDelivery = try await deliver(report, to: target, of: job.id, resumingFrom: confirmedOffset)
 			return .init(
 				disposition: .handled(jobIdentifier: job.id, outcome: report.outcome, delivery: delivery),
 				cursor: result.lastUpdate,
@@ -269,7 +268,7 @@ public struct JobPollingLoop: Sendable {
 	///   永遠停在執行中的 job，故取消的範圍收在領件那一段之內（見 ``poll(cursor:logger:)``）。給了
 	///   `abortRunningJob` 時它有一段寬限可以自己跑完，逾時則焚毀環境、以環境層失敗回寫（見
 	///   ``JobRunner``）。回寫重送前的等待走另一支 ``resendWait``、同樣不受喊停影響，理由見
-	///   ``deliver(_:to:of:)``。
+	///   ``deliver(_:to:of:resumingFrom:)``。
 	///
 	/// - Note: 打斷領件拋回來的取消不記成故障——喊停後迴圈就地收工，不寫 `poll failed`、也不再
 	///   退避一輪。
@@ -295,7 +294,7 @@ public struct JobPollingLoop: Sendable {
 			} catch let failure as JobDeliveryFailure {
 				// 回寫失敗與領件失敗的下一步相反：這件 job 已經被這台機器經手過，接著去領第二件
 				// 等於在同一台機器上疊工作，`--once` 也會失去「經手一件即收工」的意思。站台端那件
-				// 停在執行中已無從補救（重送在 ``deliver(_:to:of:)`` 裡試過了），至少要留下座標。
+				// 停在執行中已無從補救（重送在 ``deliver(_:to:of:resumingFrom:)`` 裡試過了），至少要留下座標。
 				logger.error(
 					"job \(failure.jobIdentifier) report failed: \(GitLabAPIError.safeDescription(of: failure.cause))"
 				)
@@ -343,6 +342,7 @@ public struct JobPollingLoop: Sendable {
 	///     多久就等多久。
 	///   - keepaliveWait: 跑 job 期間兩次回報之間等待的方式；不給即真的睡指定秒數。不吃喊停：喊停
 	///     之後那段寬限裡 job 仍在跑，站台端照樣要看得到它。
+	///   - traceWait: 跑 job 期間兩次推送 log 之間等待的方式；不給即真的睡指定秒數。同樣不吃喊停。
 	public init(
 		client: JobRequestClient = .init(),
 		backend: any ExecutionBackend,
@@ -355,7 +355,8 @@ public struct JobPollingLoop: Sendable {
 			@escaping @Sendable () async throws -> JobRequestResult
 		) async throws -> JobRequestResult)? = nil,
 		abortRunningJob: (@Sendable () async -> Void)? = nil,
-		keepaliveWait: (@Sendable (TimeInterval) async -> Void)? = nil
+		keepaliveWait: (@Sendable (TimeInterval) async -> Void)? = nil,
+		traceWait: (@Sendable (TimeInterval) async -> Void)? = nil
 	) {
 		self.client = client
 		self.backend = backend
@@ -367,6 +368,7 @@ public struct JobPollingLoop: Sendable {
 		self.requestScope = requestScope ?? JobPollingLoop.requestDirectly
 		self.abortRunningJob = abortRunningJob
 		self.keepaliveWait = keepaliveWait ?? JobPollingLoop.sleep
+		self.traceWait = traceWait ?? JobPollingLoop.sleep
 	}
 
 	// MARK: Internal
@@ -420,6 +422,9 @@ public struct JobPollingLoop: Sendable {
 		}
 	}
 
+	/// 跑 job 期間兩次推送 log 之間等待的方式；測試靠它決定什麼時候送下一段、不真的睡。
+	internal let traceWait: @Sendable (TimeInterval) async -> Void
+
 	// MARK: Private
 
 	/// 把一次拒收轉成要回寫給站台的那份結果。
@@ -442,8 +447,8 @@ public struct JobPollingLoop: Sendable {
 
 	/// 回寫重送前等待的方式；測試注入不真的睡的版本。
 	///
-	/// 與 ``wait`` 分開的理由見 ``deliver(_:to:of:)``：那一段等完就直接往站台送第二次，被提早
-	/// 叫醒等於對著同一個故障端點立刻重送。
+	/// 與 ``wait`` 分開的理由見 ``deliver(_:to:of:resumingFrom:)``：那一段等完就直接往站台送
+	/// 第二次，被提早叫醒等於對著同一個故障端點立刻重送。
 	private let resendWait: @Sendable (TimeInterval) async -> Void
 
 	/// 領件那一段跑在什麼範圍裡；注入 ``StopSignal/cancelWhenStopped(_:)`` 即可讓喊停把在飛的
@@ -468,6 +473,27 @@ public struct JobPollingLoop: Sendable {
 	/// 回報在那時停掉，站台端取消了這件 job 這一側也看不到。
 	private let keepaliveWait: @Sendable (TimeInterval) async -> Void
 
+	/// 起一條線，在跑 job 的期間定期向站台回報「還在跑」。
+	///
+	/// - Parameters:
+	///   - target: 回寫座標。
+	///   - cancellation: 站台說這件 job 已不在執行中時要按下的那支訊號。
+	///   - logger: 紀錄出口；這條路徑不帶任何 token。
+	/// - Returns: 回報的那支 task；取消它即收線。
+	private func keepAlive(
+		_ target: JobReportTarget,
+		signaling cancellation: StopSignal,
+		logger: Logger
+	) -> Task<Void, Never> {
+		let keepalive: JobKeepalive = .init(
+			client: client,
+			target: target,
+			interval: configuration.keepaliveInterval,
+			wait: keepaliveWait
+		)
+		return .init { await keepalive.run(signaling: cancellation, logger: logger) }
+	}
+
 	/// 把一份結果送回站台；第一次送不出去就退開一段再送一次。
 	///
 	/// 這件 job 已經在這台機器上經手完了，結果沒送到站台端就等於整趟白跑：站台看不到終態，
@@ -485,20 +511,22 @@ public struct JobPollingLoop: Sendable {
 	///   - report: 要送出的結果。
 	///   - target: 回寫座標。
 	///   - identifier: 這份結果屬於哪一件 job。
+	///   - confirmedOffset: 跑的期間站台已經確認收到的 trace 位移；兩次都從這裡接，預設從頭送。
 	/// - Returns: 站台收下的方式。
 	/// - Throws: 兩次都失敗時拋 ``JobDeliveryFailure``。
 	private func deliver(
 		_ report: JobRunReport,
 		to target: JobReportTarget,
-		of identifier: Int
+		of identifier: Int,
+		resumingFrom confirmedOffset: Int = 0
 	) async throws -> JobReportDelivery {
 		do {
-			return try await reporter.report(report, to: target)
+			return try await reporter.report(report, to: target, resumingFrom: confirmedOffset)
 		} catch {
 			await resendWait(configuration.retryInterval)
 		}
 		do {
-			return try await reporter.report(report, to: target)
+			return try await reporter.report(report, to: target, resumingFrom: confirmedOffset)
 		} catch {
 			throw JobDeliveryFailure(jobIdentifier: identifier, cause: error)
 		}

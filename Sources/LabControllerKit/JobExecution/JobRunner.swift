@@ -65,9 +65,11 @@ public struct JobRunner: Sendable {
 	/// - Parameters:
 	///   - plan: 消化過的 payload。
 	///   - image: 要從哪一份基底開環境。
+	///   - live: 給了就在跑的期間把 trace 已放行的內容同步寫進這裡，供呼叫端邊跑邊取；不給即只在跑完
+	///     之後交出全文。
 	/// - Returns: 這次的結果；跑不成也是一份結果、不拋。
-	public func run(_ plan: JobPlan, on image: GuestImage) async -> JobRunReport {
-		let trace: TraceRecorder = .init(masker: plan.masker)
+	public func run(_ plan: JobPlan, on image: GuestImage, streaming live: JobLiveTrace? = nil) async -> JobRunReport {
+		let trace: TraceRecorder = .init(masker: plan.masker, live: live)
 		for warning in plan.warnings {
 			trace.write(warning.traceMessage)
 		}
@@ -501,7 +503,7 @@ public struct JobRunner: Sendable {
 	///
 	/// - Parameter failure: 第一個失敗步驟的結束碼記在這裡；看門線在步驟中途收場時，死因由它決定
 	///   （這個回傳值那時算不得數——那一場競賽已經被看門線收掉，這一條之後交進來的結果一律丟棄）。
-	/// - Throws: ``ExecutionBackendError``——那類是「根本沒跑成」，由 ``run(_:on:)`` 收成
+	/// - Throws: ``ExecutionBackendError``——那類是「根本沒跑成」，由 ``run(_:on:streaming:)`` 收成
 	///   ``JobOutcome/systemFailed``；命令自己的非零結束碼不在此列，它是結果。
 	private func execute(
 		_ plan: JobPlan,
