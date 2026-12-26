@@ -40,7 +40,7 @@ private func applyLogLevel(_ options: LoggingOptions) {
 
 /// 把一行給操作者看的資料寫進 stdout。
 ///
-/// 註冊回應揭露的 runner id 與 token 走這裡、與紀錄分流：那三行是要被人複製走的內容，混進帶
+/// 註冊得到的 runner id 與 token 走這裡、與紀錄分流：它們是要被人複製走的內容，混進帶
 /// 時間戳與標籤的紀錄行裡就不再是可直接取用的形狀。
 ///
 /// 寫入失敗（例如接收端已關閉、broken pipe）時拋出而非中止行程：非拋出版的 `FileHandle.write(_:)`
@@ -50,6 +50,36 @@ private func applyLogLevel(_ options: LoggingOptions) {
 /// - Throws: 寫入失敗時拋出底層檔案錯誤。
 private func writeStandardOutput(_ line: String) throws {
 	try FileHandle.standardOutput.write(contentsOf: Data((line + "\n").utf8))
+}
+
+/// 以認證 token 註冊站台上已建好的 runner，印出它的識別碼後結束行程。
+///
+/// token 是操作者自己帶進來的，不再印一次。
+///
+/// - Parameters:
+///   - host: GitLab 站台基底網址。
+///   - authenticationToken: 建立 runner 時站台給的認證 token。
+///   - client: 送出註冊請求的 client。
+private func registerCreatedRunner(
+	host: String,
+	authenticationToken: String,
+	client: RunnerRegistrationClient
+) async -> Never {
+	let identifier: Int
+	do {
+		identifier = try await client.register(host: host, authenticationToken: authenticationToken)
+	} catch {
+		logger.log(level: .error, "register failed: \(GitLabAPIError.safeDescription(of: error))")
+		exit(1)
+	}
+	do {
+		try writeStandardOutput("registered runner id=\(identifier)")
+	} catch {
+		logger.log(level: .error, "failed to write registration output: \(GitLabAPIError.safeDescription(of: error))")
+		exit(1)
+	}
+	logger.log(level: .info, "token verified")
+	exit(0)
 }
 
 /// SIGTERM／SIGINT：先關掉預設處置，改由 DispatchSource 轉成呼叫端給的停止動作。
@@ -83,11 +113,16 @@ if let register: RegisterCommand = parsedCommand as? RegisterCommand {
 	let client: RunnerRegistrationClient = .init()
 	let runner: RegisteredRunner
 	do {
-		runner = try await client.register(
-			host: register.host,
-			registrationToken: register.registrationToken,
-			description: register.description
-		)
+		switch try register.credential() {
+		case let .authenticationToken(token):
+			await registerCreatedRunner(host: register.host, authenticationToken: token, client: client)
+		case let .registrationToken(token):
+			runner = try await client.register(
+				host: register.host,
+				registrationToken: token,
+				description: register.description
+			)
+		}
 	} catch {
 		logger.error("register failed: \(GitLabAPIError.safeDescription(of: error))")
 		exit(1)
