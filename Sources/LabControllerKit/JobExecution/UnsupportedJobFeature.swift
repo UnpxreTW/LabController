@@ -16,6 +16,9 @@ public enum UnsupportedJobFeature: Sendable, Equatable {
 	/// CI 檔以 `run` 關鍵字宣告步驟，而不是 `script`。
 	case runKeyword(stepCount: Int)
 
+	/// payload 沒有任何步驟，也沒有以 `run` 宣告步驟。
+	case missingSteps
+
 	/// CI 檔指定了 container image。
 	case image(name: String)
 
@@ -60,7 +63,7 @@ public enum UnsupportedJobFeature: Sendable, Equatable {
 		switch self {
 		case .cache, .unmaskedShortValues:
 			return .warning
-		case .runKeyword, .image, .services, .artifact, .dependencyArtifacts, .unreadablePayloadField:
+		case .runKeyword, .missingSteps, .image, .services, .artifact, .dependencyArtifacts, .unreadablePayloadField:
 			return .fatal
 		}
 	}
@@ -73,6 +76,8 @@ public enum UnsupportedJobFeature: Sendable, Equatable {
 		switch self {
 		case let .runKeyword(stepCount):
 			return "executor 不支援 run：CI 檔以 `run` 關鍵字宣告了 \(stepCount) 個步驟，本 job 不執行；請改用 `script`。"
+		case .missingSteps:
+			return "站台送來的 job 沒有任何步驟：照收會什麼都沒跑就回報成功，本 job 不執行。"
 		case let .image(name):
 			// 站台送了 image 物件卻沒帶名字時，名字是空的、但「要求了容器」這件事仍然成立。
 			let shown: String = name.isEmpty ? "未具名" : name

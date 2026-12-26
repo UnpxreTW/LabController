@@ -141,8 +141,13 @@ public enum JobAdmission: Sendable, Equatable {
 			features.append(.unreadablePayloadField(name: "steps[].when"))
 		}
 		// 宣告了 `run` 的 job 不帶 `steps`：照收會一個步驟都不跑就回報成功。
+		// 兩者都沒有的 job 同樣不收。其中一個形狀讀不懂時，解出來的步驟清單是空的只代表沒讀到，
+		// 不代表沒有步驟；上面已經列出讀不懂的是哪個欄位，不再報成沒有步驟。
+		let stepsAreUnreadable: Bool = job.unreadableFields.contains { $0 == "steps" || $0 == "run" }
 		if job.runStepCount > 0 {
 			features.append(.runKeyword(stepCount: job.runStepCount))
+		} else if job.steps.isEmpty, !stepsAreUnreadable {
+			features.append(.missingSteps)
 		}
 		// 判準是「CI 檔有沒有要求 image」而非「名字寫了沒」——送了 image 物件卻沒帶名字，
 		// 要求仍然成立，當沒看到就會讓一個要容器的 job 在裸環境跑完回綠。

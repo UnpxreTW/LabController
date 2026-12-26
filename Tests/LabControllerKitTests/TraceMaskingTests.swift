@@ -335,7 +335,8 @@ private final class SecretRedactionTests {
 		let job: JobResponse = .init(
 			id: 5,
 			token: "synthetic-job-token",
-			variables: [.init(key: "DEPLOY_KEY", value: "synthetic-secret-value", masked: true)]
+			variables: [.init(key: "DEPLOY_KEY", value: "synthetic-secret-value", masked: true)],
+			steps: [.init(name: "script", script: ["make"])]
 		)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")

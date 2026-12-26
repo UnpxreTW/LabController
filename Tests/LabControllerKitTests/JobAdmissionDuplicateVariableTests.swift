@@ -22,7 +22,8 @@ private final class JobAdmissionDuplicateVariableTests {
 				.init(key: "CI_PROJECT_PATH", value: "group/app"),
 				.init(key: "FORK_REF", value: "main"),
 				.init(key: "FORK_REF", value: "feature")
-			]
+			],
+			steps: [.init(name: "script", script: ["make"])]
 		)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")
@@ -42,7 +43,8 @@ private final class JobAdmissionDuplicateVariableTests {
 			variables: [
 				.init(key: "DEPLOY_KEY", value: "literal"),
 				.init(key: "DEPLOY_KEY", value: "key-material", file: true)
-			]
+			],
+			steps: [.init(name: "script", script: ["make"])]
 		)
 		guard case let .accepted(filePlan) = JobAdmission.review(toFile) else {
 			Issue.record("預期 accepted")
@@ -57,7 +59,8 @@ private final class JobAdmissionDuplicateVariableTests {
 			variables: [
 				.init(key: "DEPLOY_KEY", value: "key-material", file: true),
 				.init(key: "DEPLOY_KEY", value: "literal")
-			]
+			],
+			steps: [.init(name: "script", script: ["make"])]
 		)
 		guard case let .accepted(literalPlan) = JobAdmission.review(toLiteral) else {
 			Issue.record("預期 accepted")
@@ -78,7 +81,8 @@ private final class JobAdmissionDuplicateVariableTests {
 				.init(key: "KEY_FILE", value: "k", file: true),
 				.init(key: "A", value: "1"),
 				.init(key: "C", value: "3")
-			]
+			],
+			steps: [.init(name: "script", script: ["make"])]
 		)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")
@@ -97,7 +101,8 @@ private final class JobAdmissionDuplicateVariableTests {
 			variables: [
 				.init(key: "API_SECRET", value: "synthetic-old-secret", masked: true),
 				.init(key: "API_SECRET", value: "synthetic-new-secret", masked: true)
-			]
+			],
+			steps: [.init(name: "script", script: ["make"])]
 		)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")
@@ -115,7 +120,8 @@ private final class JobAdmissionDuplicateVariableTests {
 			variables: [
 				.init(key: "FORK_REF", value: "main"),
 				.init(key: "FORK_REF", value: "feature")
-			]
+			],
+			steps: [.init(name: "script", script: ["make"])]
 		)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")

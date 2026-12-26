@@ -15,6 +15,9 @@ private func decodeJob(_ json: String) throws -> JobResponse {
 	try JSONDecoder().decode(JobResponse.self, from: Data(json.utf8))
 }
 
+/// 一個照常執行的步驟；給不在意步驟內容、只要 job 不是空的測試用。
+private let scriptStep: JobStep = .init(name: "script", script: ["make"])
+
 /// payload 新增欄位的解碼行為。
 private final class JobPayloadDecodingTests {
 
@@ -180,7 +183,7 @@ private final class JobPayloadDecodingTests {
 	/// 讀不懂的變數要擋下這件 job：其餘變數還在，不代表這件事可以照跑。
 	@Test
 	func `unreadable variable blocks admission`() {
-		let job: JobResponse = .init(id: 1, token: "t", unreadableFields: ["variables[CI_ODDITY]"])
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], unreadableFields: ["variables[CI_ODDITY]"])
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("讀不懂的變數必須擋下收件")
 			return
@@ -273,7 +276,8 @@ private final class JobPayloadDecodingTests {
 			variables: [
 				.init(key: "SHORT", value: "ab", masked: true),
 				.init(key: "LONG", value: "synthetic-secret-value", masked: true)
-			]
+			],
+			steps: [scriptStep]
 		)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")
@@ -291,6 +295,7 @@ private final class JobPayloadDecodingTests {
 		let job: JobResponse = .init(
 			id: 1,
 			token: "synthetic-job-token",
+			steps: [scriptStep],
 			dependencies: [.init(identifier: 42, name: "", artifactsFile: .init(filename: "out.zip", size: 8))]
 		)
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
@@ -447,6 +452,7 @@ private final class JobAdmissionTests {
 			id: 1,
 			token: "t",
 			variables: [.init(key: "REGISTRY", value: "synthetic-secret-host", masked: true)],
+			steps: [scriptStep],
 			imageName: "synthetic-secret-host/app:1.0"
 		)
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
@@ -460,7 +466,7 @@ private final class JobAdmissionTests {
 	/// 未知的 `when` 值擋下整個 job——回落成 `on_success` 會讓步驟跑在錯的結果分支上。
 	@Test
 	func `unrecognised run condition blocks admission`() {
-		let job: JobResponse = .init(id: 1, token: "t", unreadableFields: ["steps[].when"])
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], unreadableFields: ["steps[].when"])
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("預期 rejected")
 			return
@@ -471,7 +477,7 @@ private final class JobAdmissionTests {
 	/// 宣告 services 直接拒收，訊息指名是 services、失敗分類為不重試。
 	@Test
 	func `services declaration is rejected as non retryable`() {
-		let job: JobResponse = .init(id: 1, token: "t", serviceCount: 1)
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], serviceCount: 1)
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("預期 rejected")
 			return
@@ -488,7 +494,7 @@ private final class JobAdmissionTests {
 			.init(name: "build", paths: ["build/*.app"], artifactType: "archive", artifactFormat: "zip"),
 			.init(name: "logs", paths: ["logs"], uploadCondition: .always)
 		]
-		let job: JobResponse = .init(id: 1, token: "t", artifacts: declarations)
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], artifacts: declarations)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")
 			return
@@ -517,7 +523,7 @@ private final class JobAdmissionTests {
 				artifactFormat: "raw"
 			)
 		]
-		let job: JobResponse = .init(id: 1, token: "t", artifacts: declarations)
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], artifacts: declarations)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted")
 			return
@@ -543,7 +549,7 @@ private final class JobAdmissionTests {
 		]
 	)
 	private func `artifacts it cannot collect are rejected with the reason`(_ declaration: JobArtifact, _ reason: String) {
-		let job: JobResponse = .init(id: 1, token: "t", artifacts: [declaration])
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], artifacts: [declaration])
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("預期 rejected")
 			return
@@ -558,7 +564,12 @@ private final class JobAdmissionTests {
 	@Test
 	private func `each refused artifact gets its own line`() {
 		let good: JobArtifact = .init(name: "build", paths: ["build"])
-		let mixed: JobResponse = .init(id: 1, token: "t", artifacts: [good, .init(name: "sast", artifactType: "sast")])
+		let mixed: JobResponse = .init(
+			id: 1,
+			token: "t",
+			steps: [scriptStep],
+			artifacts: [good, .init(name: "sast", artifactType: "sast")]
+		)
 		guard case let .rejected(rejection) = JobAdmission.review(mixed) else {
 			Issue.record("預期 rejected")
 			return
@@ -567,6 +578,7 @@ private final class JobAdmissionTests {
 		let both: JobResponse = .init(
 			id: 1,
 			token: "t",
+			steps: [scriptStep],
 			artifacts: [.init(name: "a", paths: ["/a"]), .init(name: "b", paths: ["../b"])]
 		)
 		guard case let .rejected(twofold) = JobAdmission.review(both) else {
@@ -583,6 +595,7 @@ private final class JobAdmissionTests {
 		let job: JobResponse = .init(
 			id: 1,
 			token: "t",
+			steps: [scriptStep],
 			artifacts: [.init(name: "out", paths: ["out"], unrecognisedUploadCondition: "sometimes")]
 		)
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
@@ -600,6 +613,7 @@ private final class JobAdmissionTests {
 			id: 1,
 			token: "t",
 			variables: [.init(key: "DEPLOY_PATH", value: secret, masked: true)],
+			steps: [scriptStep],
 			artifacts: [.init(name: "out", paths: ["/\(secret)/out"])]
 		)
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
@@ -613,7 +627,7 @@ private final class JobAdmissionTests {
 	/// image 宣告拒收，訊息帶出是哪個 image。
 	@Test
 	func `image declaration is rejected with its name`() {
-		let job: JobResponse = .init(id: 1, token: "t", imageName: "synthetic:1.0")
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], imageName: "synthetic:1.0")
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("預期 rejected")
 			return
@@ -627,6 +641,7 @@ private final class JobAdmissionTests {
 		let job: JobResponse = .init(
 			id: 1,
 			token: "t",
+			steps: [scriptStep],
 			dependencies: [.init(identifier: 9, name: "lint"), .init(identifier: 10, name: "unit")]
 		)
 		guard case .accepted = JobAdmission.review(job) else {
@@ -641,6 +656,7 @@ private final class JobAdmissionTests {
 		let job: JobResponse = .init(
 			id: 1,
 			token: "t",
+			steps: [scriptStep],
 			dependencies: [
 				.init(identifier: 9, name: "lint"),
 				.init(identifier: 10, name: "build", artifactsFile: .init(filename: "out.zip", size: 8))
@@ -657,7 +673,7 @@ private final class JobAdmissionTests {
 	/// cache 是唯一允許降級的欄位：照收、但警告要帶進計劃。
 	@Test
 	func `cache declaration downgrades to warning`() {
-		let job: JobResponse = .init(id: 1, token: "t", cacheCount: 3)
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], cacheCount: 3)
 		guard case let .accepted(plan) = JobAdmission.review(job) else {
 			Issue.record("預期 accepted：cache 缺席只影響速度")
 			return
@@ -669,7 +685,7 @@ private final class JobAdmissionTests {
 	/// 讀不懂的欄位一律擋下，並在訊息裡指名是哪個欄位。
 	@Test
 	func `unreadable payload field blocks admission`() {
-		let job: JobResponse = .init(id: 1, token: "t", unreadableFields: ["cache"])
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], unreadableFields: ["cache"])
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("預期 rejected：形狀讀不懂就無從判斷它宣告了什麼")
 			return
@@ -682,7 +698,7 @@ private final class JobAdmissionTests {
 	/// image 物件沒帶名字時照樣拒收——「名字是空的」不等於「沒要求容器」。
 	@Test
 	func `image declared without a name is still rejected`() {
-		let job: JobResponse = .init(id: 1, token: "t", imageName: "")
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], imageName: "")
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("預期 rejected")
 			return
@@ -693,7 +709,14 @@ private final class JobAdmissionTests {
 	/// 多項缺口一次全列出來，不是報第一個就停。
 	@Test
 	func `every blocking feature is reported`() {
-		let job: JobResponse = .init(id: 1, token: "t", imageName: "x", serviceCount: 1, artifacts: [.init(paths: ["/out"])])
+		let job: JobResponse = .init(
+			id: 1,
+			token: "t",
+			steps: [scriptStep],
+			imageName: "x",
+			serviceCount: 1,
+			artifacts: [.init(paths: ["/out"])]
+		)
 		guard case let .rejected(rejection) = JobAdmission.review(job) else {
 			Issue.record("預期 rejected")
 			return
@@ -738,7 +761,7 @@ private final class JobTimeoutPolicyTests {
 	/// 站台宣告值會被本機上限夾住，即使 payload 說得再大。
 	@Test
 	func `admission applies the policy to the declared timeout`() {
-		let job: JobResponse = .init(id: 1, token: "t", runnerInfo: .init(timeoutSeconds: 10_800))
+		let job: JobResponse = .init(id: 1, token: "t", steps: [scriptStep], runnerInfo: .init(timeoutSeconds: 10_800))
 		guard case let .accepted(plan) = JobAdmission.review(job, timeoutPolicy: .init(hardLimitSeconds: 900)) else {
 			Issue.record("預期 accepted")
 			return
