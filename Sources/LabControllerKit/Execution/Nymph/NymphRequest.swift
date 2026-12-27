@@ -21,128 +21,128 @@
 /// 只有這裡用得到的名字佔住整個模組的命名空間。
 internal enum NymphRequest: Encodable, Equatable, Sendable {
 
-    /// 開一個 guest：複製基底、開機、等到可以收命令。
-    case spawn(SpawnParams)
+	/// 開一個 guest：複製基底、開機、等到可以收命令。
+	case spawn(SpawnParams)
 
-    /// 在既有 guest 裡跑一道命令。
-    case execute(ExecuteParams)
+	/// 在既有 guest 裡跑一道命令。
+	case execute(ExecuteParams)
 
-    /// 列出 guest。
-    case list(ListParams)
+	/// 列出 guest。
+	case list(ListParams)
 
-    /// 查單一 guest 的狀態。
-    case status(StatusParams)
+	/// 查單一 guest 的狀態。
+	case status(StatusParams)
 
-    /// 停掉並清除一個 guest。
-    case destroy(DestroyParams)
+	/// 停掉並清除一個 guest。
+	case destroy(DestroyParams)
 
-    /// `spawn` 的參數。
-    ///
-    /// **每一欄都要送出去**：對面是合成的 `Decodable`，非可選欄位缺席即整則解碼失敗——本側
-    /// 的預設值只在本側成立，不會在線上補齊。
-    internal struct SpawnParams: Encodable, Equatable, Sendable {
+	/// `spawn` 的參數。
+	///
+	/// **每一欄都要送出去**：對面是合成的 `Decodable`，非可選欄位缺席即整則解碼失敗——本側
+	/// 的預設值只在本側成立，不會在線上補齊。
+	internal struct SpawnParams: Encodable, Equatable, Sendable {
 
-        /// 基底別名；由 daemon 解析成實際位置。
-        internal var golden: String
+		/// 基底別名；由 daemon 解析成實際位置。
+		internal var golden: String
 
-        /// 要開哪一種 guest；對面必填、無預設。
-        internal var os: NymphGuestKind
+		/// 要開哪一種 guest；對面必填、無預設。
+		internal var os: NymphGuestKind
 
-        /// 要求的 vCPU 數。
-        internal var cpus: Int
+		/// 要求的 vCPU 數。
+		internal var cpus: Int
 
-        /// 要求的記憶體，GiB。
-        internal var memoryGiB: Int
+		/// 要求的記憶體，GiB。
+		internal var memoryGiB: Int
 
-        /// 是否等到可以收命令才回。
-        internal var wait: Bool
+		/// 是否等到可以收命令才回。
+		internal var wait: Bool
 
-        /// 等待上限，秒。
-        internal var readinessTimeoutSeconds: Int
-    }
+		/// 等待上限，秒。
+		internal var readinessTimeoutSeconds: Int
+	}
 
-    /// `execute` 的參數。
-    internal struct ExecuteParams: Encodable, Equatable, Sendable {
+	/// `execute` 的參數。
+	internal struct ExecuteParams: Encodable, Equatable, Sendable {
 
-        /// 目標 guest 的識別碼。
-        internal var identifier: String
+		/// 目標 guest 的識別碼。
+		internal var identifier: String
 
-        /// 命令，逐個參數。
-        internal var command: [String]
+		/// 命令，逐個參數。
+		internal var command: [String]
 
-        /// 整體逾時秒數；nil 表示不由對面設限。
-        internal var timeoutSeconds: Int?
+		/// 整體逾時秒數；nil 表示不由對面設限。
+		internal var timeoutSeconds: Int?
 
-        /// 餵給命令的標準輸入；nil 表示沒有輸入。
-        internal var standardInput: String?
+		/// 餵給命令的標準輸入；nil 表示沒有輸入。
+		internal var standardInput: String?
 
-        /// 執行前切到哪個目錄；nil 表示登入時的預設目錄。
-        internal var workingDirectory: String?
+		/// 執行前切到哪個目錄；nil 表示登入時的預設目錄。
+		internal var workingDirectory: String?
 
-        /// 額外環境變數。
-        internal var environment: [String: String]
+		/// 額外環境變數。
+		internal var environment: [String: String]
 
-        /// 對應線上欄位名；同名者一併列出，屬性改名時線上鍵才不會跟著動。
-        private enum CodingKeys: String, CodingKey {
+		/// 對應線上欄位名；同名者一併列出，屬性改名時線上鍵才不會跟著動。
+		private enum CodingKeys: String, CodingKey {
 
-            /// 線上鍵 `id`；屬性名依「識別字不縮寫」展開，兩側靠這一行對上。
-            case identifier = "id"
+			/// 線上鍵 `id`；屬性名依「識別字不縮寫」展開，兩側靠這一行對上。
+			case identifier = "id"
 
-            /// 線上鍵 `command`。
-            case command
+			/// 線上鍵 `command`。
+			case command
 
-            /// 線上鍵 `timeoutSeconds`。
-            case timeoutSeconds
+			/// 線上鍵 `timeoutSeconds`。
+			case timeoutSeconds
 
-            /// 線上鍵 `standardInput`。
-            case standardInput
+			/// 線上鍵 `standardInput`。
+			case standardInput
 
-            /// 線上鍵 `workingDirectory`。
-            case workingDirectory
+			/// 線上鍵 `workingDirectory`。
+			case workingDirectory
 
-            /// 線上鍵 `environment`。
-            case environment
-        }
-    }
+			/// 線上鍵 `environment`。
+			case environment
+		}
+	}
 
-    /// `list` 的參數。
-    internal struct ListParams: Encodable, Equatable, Sendable {
+	/// `list` 的參數。
+	internal struct ListParams: Encodable, Equatable, Sendable {
 
-        /// true 時連已停止的一併列出。
-        internal var all: Bool
-    }
+		/// true 時連已停止的一併列出。
+		internal var all: Bool
+	}
 
-    /// `status` 的參數。
-    internal struct StatusParams: Encodable, Equatable, Sendable {
+	/// `status` 的參數。
+	internal struct StatusParams: Encodable, Equatable, Sendable {
 
-        /// 目標 guest 的識別碼。
-        internal var identifier: String
+		/// 目標 guest 的識別碼。
+		internal var identifier: String
 
-        /// 對應線上欄位名。
-        private enum CodingKeys: String, CodingKey {
+		/// 對應線上欄位名。
+		private enum CodingKeys: String, CodingKey {
 
-            /// 線上鍵 `id`；屬性名依「識別字不縮寫」展開，兩側靠這一行對上。
-            case identifier = "id"
-        }
-    }
+			/// 線上鍵 `id`；屬性名依「識別字不縮寫」展開，兩側靠這一行對上。
+			case identifier = "id"
+		}
+	}
 
-    /// `destroy` 的參數。
-    internal struct DestroyParams: Encodable, Equatable, Sendable {
+	/// `destroy` 的參數。
+	internal struct DestroyParams: Encodable, Equatable, Sendable {
 
-        /// 目標 guest 的識別碼。
-        internal var identifier: String
+		/// 目標 guest 的識別碼。
+		internal var identifier: String
 
-        /// true 時直接硬停，不等它自己收尾。
-        internal var force: Bool
+		/// true 時直接硬停，不等它自己收尾。
+		internal var force: Bool
 
-        /// 對應線上欄位名；同名者一併列出，屬性改名時線上鍵才不會跟著動。
-        private enum CodingKeys: String, CodingKey {
+		/// 對應線上欄位名；同名者一併列出，屬性改名時線上鍵才不會跟著動。
+		private enum CodingKeys: String, CodingKey {
 
-            /// 線上鍵 `id`；屬性名依「識別字不縮寫」展開，兩側靠這一行對上。
-            case identifier = "id"
+			/// 線上鍵 `id`；屬性名依「識別字不縮寫」展開，兩側靠這一行對上。
+			case identifier = "id"
 
-            /// 線上鍵 `force`。
-            case force
-        }
-    }
+			/// 線上鍵 `force`。
+			case force
+		}
+	}
 }
