@@ -21,7 +21,17 @@ swift build -c release
 
 ## 註冊 runner
 
-`register` 拿 runner 的註冊 token 換一份認證 token，並把它印出來：
+先在 GitLab 上建好 runner，把當時拿到的認證 token 存成檔案，再用 `register` 向站台確認它可用：
+
+```sh
+lab-controller register \
+  --host https://gitlab.example.com \
+  --token "$(cat /path/to/runner-token)"
+```
+
+確認過就印出那台 runner 的識別碼，不寫任何檔案；同一個檔案接著給 `run` 用。描述、標籤這些設定在 GitLab 上建 runner 時就定了，所以這裡不收 `--description`。指令執行期間，`--token` 的值在行程清單裡看得到；直接打在指令列上還會留進 shell 歷史，像上面那樣從檔案帶入就不會。
+
+站台還開放舊式註冊時，也可以拿註冊 token 換一份認證 token，`register` 會把它印出來：
 
 ```sh
 lab-controller register \
@@ -48,7 +58,7 @@ lab-controller run \
 
 跑 job 的期間每 3 秒把新增的 log 附到 job 頁面上，沒有新內容就不送。一個步驟的輸出在那個步驟跑完之後才拿得到，所以頁面上的 log 是一個步驟接一個步驟出現，不是逐行出現。站台說這件 job 已不在執行中時，環境同樣隨即焚毀；站台只是拒收 log、沒說 job 的狀態時，先停止附 log、不立刻停 job，要不要停由下一次「還在跑」的回報決定。
 
-認證 token 只從檔案讀、不開放旗標給：旗標會留在行程清單與 shell 歷史裡，而那把 token 等於站台交給這台 runner 的每一件 job。
+`run` 的認證 token 只從檔案讀、不開放旗標給：`run` 是常駐的，旗標會一直留在行程清單裡，而那把 token 等於站台交給這台 runner 的每一件 job。
 
 | 選項 | 預設 | 作用 |
 | --- | --- | --- |
