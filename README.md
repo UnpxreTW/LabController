@@ -1,8 +1,10 @@
 # LabController
 
-給 Apple 平台的 GitLab 事件控制器：一個相容 runner 協定的 CI 執行器，外加一層 MCP 控制面。
+給 Apple 平台的 GitLab 控制器，目前提供一個相容 runner 協定的 CI 執行器。
 
-盯著一座 GitLab 站台，把倉庫上的動靜轉成結構化事件，在用完即丟的 Apple silicon 環境裡跑 CI job，並把狀態與事件經 MCP 攤給 LLM agent。
+向一座 GitLab 站台領 CI job，在用完即丟的 Apple silicon 環境裡跑完，再把結果送回站台。
+
+規劃中、還不能用：把倉庫上的動靜轉成結構化事件，並以 MCP 控制面把狀態與事件提供給 LLM agent。事件這一側目前只有函式庫裡的輪詢與去重元件，還沒有接進任何指令；MCP 控制面還沒有開始實作。
 
 > 尚在初期——API 與範圍都還在調整。
 
